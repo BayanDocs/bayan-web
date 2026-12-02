@@ -3,12 +3,15 @@
 # Workflow conventions (ADR-0017, X-002): no permissions by default, actions pinned to full commit SHAs with the version in a comment,
 # no persisted credentials, timeouts and a concurrency group on every job, and every tool installed at a pinned, checksum-verified version.
 # The Ubuntu entry of the verify job runs in a container from the base image that deps/ubuntu-packages.lock pins by digest (X-005; ADR-0017,
-# amendment of 2026-11-05), so that a newer runner image cannot break the install of the browsers' libraries. scripts/ubuntu-packages.sh puts
-# the package files that the lock lists into a folder, each from the cache or else from the snapshot of Ubuntu's archive, Launchpad or the
-# live archive, checked against the lock's size and SHA-256, and then installs them with dpkg in apt's recorded order, without apt and
-# without network; scripts/dev-setup.sh then finds every library installed and runs no apt. Only runs on main save the folder in the cache
-# (actions/cache), after the fetch and before the install, so it holds only checked files that no package's installation program has run
-# beside. The job "Ubuntu packages lock" (ubuntu-packages.yml) checks the lock itself.
+# amendment of 2026-11-05), so that a newer runner image cannot break the install of the browsers' libraries. It gets the package files that
+# the lock lists from the job "Ubuntu package files" (FU-31), which runs without the container, may only read the repository and installs
+# nothing: scripts/ubuntu-packages.sh puts each file into a folder, from the cache or else from the snapshot of Ubuntu's archive, Launchpad
+# or the live archive, checked against the lock's size and SHA-256; only runs on main save the folder in the cache (actions/cache); and the
+# job hands the checked files, and nothing else, to the verify job as a workflow artifact kept for a day. The Ubuntu entry checks every
+# file again against the lock of its own checkout, and only then installs them with dpkg, in apt's recorded order, without apt and without
+# network; scripts/dev-setup.sh then finds every library installed and runs no apt. So the cache is unpacked only where nothing is
+# installed, and no file that does not match the lock reaches dpkg. The job "Ubuntu packages lock" (ubuntu-packages.yml) checks the lock
+# itself.
 name: CI
 
 on:
@@ -59,9 +62,61 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The Ubuntu package files of the verify job's Ubuntu entry, restored from the cache, fetched and checked, and on main saved, in a job of
+  # their own (FU-31): actions/cache unpacks an entry with tar's absolute-names option (-P), so an entry that code in an earlier run on main
+  # had planted could write anywhere this job may, and this job runs on the runner itself, not in the container where the packages are
+  # installed as root, may only read the repository, and installs nothing. It hands the files that scripts/ubuntu-packages.sh checked
+  # against the lock, and nothing else, to the verify job as a workflow artifact kept for a day (anyone signed in to GitHub can download a
+  # public repository's artifacts; these are Ubuntu's own package files). The Ubuntu entry checks every file again against the lock of its
+  # own checkout before dpkg sees any of them, which keeps a file that does not match the lock out of the installation even if a planted
+  # cache entry took this job over. The cache's key changes with the lock. To throw a bad cache away, delete every cache entry of the
+  # repository (a run on main that restored a tampered entry may have saved others, under other keys not used yet) and change
+  # ubuntu-packages-v1 in both keys, as fetch's message says.
+  ubuntu-packages:
+    name: Ubuntu package files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # to check out this repository: the lock and scripts/ubuntu-packages.sh
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (2026-07-17)
+        with:
+          persist-credentials: false
+
+      - name: Restore the Ubuntu package files from the cache
+        id: ubuntu-packages-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ubuntu-packages
+          key: ubuntu-packages-v1-${{ hashFiles('deps/ubuntu-packages.lock') }}
+
+      - name: Fetch the Ubuntu package files that deps/ubuntu-packages.lock lists, each checked against its size and SHA-256
+        run: sh scripts/ubuntu-packages.sh fetch deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
+
+      - name: Save them in the cache (runs on main only)
+        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && steps.ubuntu-packages-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ubuntu-packages
+          key: ubuntu-packages-v1-${{ hashFiles('deps/ubuntu-packages.lock') }}
+
+      # The folder holds nothing but the package files that fetch checked; they are compressed already, so they are not compressed again.
+      - name: Hand the checked files to the verify job, as an artifact kept for a day
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ubuntu-packages
+          path: ${{ runner.temp }}/ubuntu-packages
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   verify:
     name: pnpm verify (${{ matrix.runner }})
-    needs: engine
+    needs: [engine, ubuntu-packages]
+    # Also when a job it needs failed: the first step then fails, so that these required checks fail instead of being skipped, which GitHub
+    # would count as passed. The macOS entries need only the engine package.
+    if: ${{ !cancelled() }}
     strategy:
       # Every platform runs to the end, so a failure on one never hides a failure on another.
       fail-fast: false
@@ -84,6 +139,20 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Stop unless the engine package was built and, for Ubuntu, the Ubuntu package files were fetched and checked
+        env:
+          ENGINE: ${{ needs.engine.result }}
+          UBUNTU_PACKAGES: ${{ needs.ubuntu-packages.result }}
+        run: |
+          if [ "$ENGINE" != success ]; then
+            echo "::error::The job \"Engine package (bayan-core.pin)\" did not succeed (its result is $ENGINE), so there is no engine package to test."
+            exit 1
+          fi
+          if [ "$RUNNER_OS" = Linux ] && [ "$UBUNTU_PACKAGES" != success ]; then
+            echo "::error::The job \"Ubuntu package files\" did not succeed (its result is $UBUNTU_PACKAGES), so there are no package files to install."
+            exit 1
+          fi
+
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (2026-07-17)
         with:
@@ -96,30 +165,19 @@ jobs:
           name: engine-package
           path: engine-package
 
-      # Ubuntu only (the container): the Ubuntu packages of deps/ubuntu-packages.lock, which include the browsers' libraries. The cache's key
-      # changes with the lock; to throw a bad cache away, change ubuntu-packages-v1 in both keys, as the fetch step's message says.
-      - name: Restore the Ubuntu package files from the cache
+      # Ubuntu only (the container): the Ubuntu packages of deps/ubuntu-packages.lock, which include the browsers' libraries, from the files
+      # that the job "Ubuntu package files" fetched and checked. download-artifact checks the artifact against the digest recorded when it
+      # was uploaded, and writes nothing outside the folder.
+      - name: Download the Ubuntu package files that the job "Ubuntu package files" fetched and checked
         if: ${{ runner.os == 'Linux' }}
-        id: ubuntu-packages-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: ubuntu-packages
           path: ${{ runner.temp }}/ubuntu-packages
-          key: ubuntu-packages-v1-${{ hashFiles('deps/ubuntu-packages.lock') }}
 
-      - name: Fetch the Ubuntu package files that deps/ubuntu-packages.lock lists, each checked against its size and SHA-256
+      - name: Check every file again against this checkout's deps/ubuntu-packages.lock, then install the packages with dpkg, in apt's recorded order, without apt and without network
         if: ${{ runner.os == 'Linux' }}
-        run: sh scripts/ubuntu-packages.sh fetch --report "$RUNNER_TEMP/ubuntu-packages.report" deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
-
-      - name: Save them in the cache (runs on main only), before any package is installed
-        if: ${{ runner.os == 'Linux' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && steps.ubuntu-packages-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/ubuntu-packages
-          key: ubuntu-packages-v1-${{ hashFiles('deps/ubuntu-packages.lock') }}
-
-      - name: Install the Ubuntu packages with dpkg, in apt's recorded order, without apt and without network
-        if: ${{ runner.os == 'Linux' }}
-        run: sh scripts/ubuntu-packages.sh install --report "$RUNNER_TEMP/ubuntu-packages.report" deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
+        run: sh scripts/ubuntu-packages.sh install deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
 
       # Firefox refuses to start as root when HOME belongs to another user ("Running as root in a regular user's session is not supported"),
       # and the runner mounts a folder of its own user as the container's HOME (/github/home). So the later steps use the container's own

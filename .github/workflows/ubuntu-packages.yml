@@ -21,7 +21,9 @@ permissions: {}
 
 concurrency:
   group: ubuntu-packages-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a newer push to the same pull request cancels a run: a later push to main no longer cancels the lock check of an earlier one
+  # (L3 of the architecture review of 2026-11-20).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lock:
