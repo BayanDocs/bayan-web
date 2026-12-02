@@ -241,7 +241,11 @@ describe("conformance vectors (engine protocol §15)", () => {
     expect(cases.length).toBeGreaterThanOrEqual(10);
   });
 
-  it("a11y-limits.json: every shell case, against the checks of accessibility trees", () => {
+  // This test builds the file's trees, up to the limits of 200,000 nodes and 64 levels, and checks each one. In main's CI runs since
+  // 0587d70 it took at most 0.4 s on the Ubuntu runner and 2.0 s on macOS 15, and 0.9 to 2.9 s on macOS 26 Intel, but 9.5 s in one
+  // attempt on that Intel runner (the nightly of 2026-12-01, whose re-run passed in 1.0 s on the same code), beyond Vitest's default limit
+  // of 5 s. On the orchestrator's decision it gets 30 s, three times that slowest run (FU-31b); what it checks is unchanged.
+  it("a11y-limits.json: every shell case, against the checks of accessibility trees", { timeout: 30_000 }, () => {
     const cases = recognizedCases(vectorFile("a11y-limits"), [
       { fields: ["id", "description", "for", "root_level", "tree", "expect"], for: ["shell"] },
       { fields: ["id", "description", "for", "tree", "expect"], for: ["engine"] },
