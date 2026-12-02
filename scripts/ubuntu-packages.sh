@@ -12,15 +12,18 @@
 #            image's own keyring and stops if that fails; the paths, sizes and hashes are taken only from that index (apt-cache show).
 #            It refuses a snapshot date before the image's creation or not before the cutoff, a cutoff less than 24 hours ago, and a plan
 #            that would remove a package. The same inputs always give the same file, byte for byte; --from reads them from a lock.
-#   fetch    For CI, before the install: puts every file of the lock into a folder, which CI keeps in its cache. A file already there is
-#            checked against the lock's size and SHA-256, and one that does not match stops the job. A missing file is downloaded from
-#            the snapshot at the lock's date, else from Launchpad's librarian, else from the live archive: over HTTPS only, redirects
-#            included, each download with time limits. The next source is tried only after a failed download, never after a size or
-#            SHA-256 mismatch, which stops the job. A file is moved into the folder only after its check; several download at a time.
-#   install  For CI, after the cache is saved: checks every file again, replays the plan with dpkg (a run of unpack steps as one
-#            `dpkg --unpack`, a run of configure steps as one `dpkg --configure`), without apt and without network, ends with
-#            `dpkg --configure --pending`, checks that `dpkg --audit` reports nothing and that every locked package is installed at its
-#            locked version, and prints a summary (also into the job summary of GitHub Actions).
+#   fetch    For CI, in a job of its own that installs nothing: puts every file of the lock into a folder, which CI keeps in its cache
+#            and hands to the jobs that install the packages. A file already there is checked against the lock's size and SHA-256, and
+#            one that does not match stops the job. A missing file is downloaded from the snapshot at the lock's date, else from
+#            Launchpad's librarian, else from the live archive: over HTTPS only, redirects included, each download with time limits
+#            and never larger than the lock's size of the file. The next source is tried only after a failed download, never after a
+#            size or SHA-256 mismatch, which stops the job. A file is moved into the folder only after its check; several download at
+#            a time. It prints a summary (also into the job summary of GitHub Actions).
+#   install  For CI, as root in each job that needs the packages: checks every file of the lock in the folder again, before dpkg sees
+#            any of them, replays the plan with dpkg (a run of unpack steps as one `dpkg --unpack`, a run of configure steps as one
+#            `dpkg --configure`), without apt and without network, ends with `dpkg --configure --pending`, checks that `dpkg --audit`
+#            reports nothing and that every locked package is installed at its locked version, and prints a summary (also into the
+#            job summary of GitHub Actions).
 #
 # The packages' maintainer scripts run while dpkg installs them, as they would under apt: the one exception to ADR-0017 rule 6 that the
 # amendment names, limited to exactly the locked files.
@@ -449,7 +452,7 @@ fetch_file() {
       echo cache >"$results/$name"
       return 0
     fi
-    say "$name in the cache $problem. The cache holds a file that does not match the lock, so the job stops here. To recover, change the version in the cache key of the workflow's cache steps (for example ubuntu-packages-v1 to ubuntu-packages-v2) in a pull request: its runs start with an empty cache, and once it is merged, the next run on main saves a new one."
+    say "$name in the cache $problem. The cache holds a file that does not match the lock, so the job stops here. To recover, delete every cache entry of the repository (on its Actions page, under Caches, or with GitHub's REST API), because a run on main that restored a tampered entry may also have saved entries under other keys, not used yet, and change the version in the cache key of the workflow's cache steps (for example ubuntu-packages-v1 to ubuntu-packages-v2) in a pull request: its runs start with an empty cache, and once it is merged, the next run on main saves a new one."
     return 1
   fi
   if [ "$stall_seconds" -lt 20 ]; then connect_seconds=$stall_seconds; else connect_seconds=20; fi
@@ -463,9 +466,18 @@ fetch_file() {
     host=${url#https://}
     host=${host%%/*}
     rm -f "$partial/$name"
-    if curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location --max-redirs 5 \
+    # --max-filesize: curl refuses a response that announces more bytes than the lock pins, and stops one that grows past them, with
+    # its exit code 63, so that no source can make it write more than the file. It checks the size of every response that has a body,
+    # error pages and redirects included, before --fail looks at the status, so the HTTP status that --write-out prints tells a file
+    # that is too large (a 2xx response) from a larger error page or redirect, which is no file at all and so a failed download.
+    if code=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --silent --show-error --location --max-redirs 5 \
       --connect-timeout "$connect_seconds" --speed-limit 1024 --speed-time "$stall_seconds" --max-time 300 \
-      --output "$partial/$name" "$url" 2>"$partial/$name.error"; then
+      --max-filesize "$size" --write-out '%{http_code}' --output "$partial/$name" "$url" 2>"$partial/$name.error"); then
+      status=0
+    else
+      status=$?
+    fi
+    if [ "$status" -eq 0 ]; then
       if problem=$(file_problem "$partial/$name" "$size" "$sha"); then
         mv "$partial/$name" "$folder/$name"
         echo "$source" >"$results/$name"
@@ -476,6 +488,15 @@ fetch_file() {
       return 1
     fi
     error=$(tr '\n' ' ' <"$partial/$name.error" | sed 's/ *$//')
+    if [ "$status" -eq 63 ]; then
+      case $code in
+        2??)
+          say "$name from $url has more than the $size bytes that the lock pins, so curl stopped the download there ($error). It may have been tampered with, so no other source is tried and the job stops here."
+          return 1
+          ;;
+      esac
+      error="$error, on a response with the HTTP status $code, which is not the file"
+    fi
     errors="$errors; $url: $error"
     if [ "$source" != archive ]; then
       say "$name: could not download from $url ($error); trying the next source"
@@ -531,6 +552,13 @@ cmd_fetch() {
     printf 'files %s\nbytes %s\ncache %s\nsnapshot %s\nlaunchpad %s\narchive %s\nseconds %s\n' "$files" "$bytes" "$2" "$3" "$4" "$5" "$seconds" >"$report"
   fi
   say "$files files in $folder, each checked against $lock: $2 from the cache, $3 from snapshot.ubuntu.com, $4 from Launchpad, $5 from archive.ubuntu.com, in $seconds s"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "### Ubuntu package files"
+      echo
+      echo "The $files files of \`$lock\` ($(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1e6 }') MB), each checked against its size and SHA-256: $2 from the cache, $3 from snapshot.ubuntu.com, $4 from Launchpad, $5 from archive.ubuntu.com, in $seconds s."
+    } >>"$GITHUB_STEP_SUMMARY"
+  fi
 }
 
 # ------------------------------------------------------------------------------------------------------------------------- install
@@ -565,7 +593,8 @@ cmd_install() {
   new_work_folder
   lock_plan "$lock" >"$work/plan" || die "$lock is not a lock file that this script wrote"
   start=$(date +%s)
-  # Every file again, as the cache step may have read the folder since fetch checked it.
+  # Every file again, before dpkg sees any of them: in CI they come from the job that fetched them, which restored the cache, so this
+  # check against the lock of this job's own checkout is what keeps any other file out of the installation.
   while read -r op _ _ _ pool size sha; do
     [ "$op" = unpack ] || continue
     name=${pool##*/}
@@ -606,9 +635,9 @@ cmd_install() {
   seconds=$(($(date +%s) - start))
   packages=$(wc -l <"$work/expected" | tr -d ' ')
 
-  fetched="where the files came from is not known (fetch was run without --report)"
+  fetched=$(awk '$1 == "unpack" { n++; bytes += $6 } END { printf "%d files (%.1f MB), each checked against the lock again before dpkg saw any of them", n, bytes / 1e6 }' "$work/plan")
   if [ -n "$report" ] && [ -f "$report" ]; then
-    fetched=$(awk '{ v[$1] = $2 } END { printf "%d files (%.1f MB): %d from the cache, %d from snapshot.ubuntu.com, %d from Launchpad, %d from archive.ubuntu.com, fetched in %d s", v["files"], v["bytes"] / 1e6, v["cache"], v["snapshot"], v["launchpad"], v["archive"], v["seconds"] }' "$report")
+    fetched="$fetched; $(awk '{ v[$1] = $2 } END { printf "fetched in %d s: %d from the cache, %d from snapshot.ubuntu.com, %d from Launchpad, %d from archive.ubuntu.com", v["seconds"], v["cache"], v["snapshot"], v["launchpad"], v["archive"] }' "$report")"
   fi
   say "installed the $packages packages of $lock with $calls dpkg calls in $seconds s; dpkg --audit reports nothing. Package files: $fetched."
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

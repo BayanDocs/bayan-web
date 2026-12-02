@@ -6,15 +6,19 @@
 // curl trusts through CURL_CA_BUNDLE; the stall limit is shortened through UBUNTU_PACKAGES_STALL_SECONDS. The tests show that a failed
 // download moves to the next source, that a source that accepts the connection and then sends nothing moves to the next one within the
 // stall limit, that the job stops and names the file and every source's error when all of them fail, that a size or SHA-256 mismatch
-// stops the job without trying another source, that a redirect to an http:// address is refused, and that a file already in the cache
-// folder is checked and, if it does not match, stops the job with the message that says how to recover.
+// stops the job without trying another source, that curl stops a file larger than the lock's size at that size, announced or not, and the
+// job then stops in the same way, while an error page or a redirect larger than the file is a failed download that moves to the next
+// source, that a redirect to an http:// address is refused, and that a file already in the cache folder is checked and, if it does not
+// match, stops the job with the message that says how to recover.
 //
 // lock: a stand-in for the Docker client (the DOCKER variable) reports an image and prints, for `docker run`, what apt would print in the
 // image. The tests show that the command writes the same lock for the same inputs, in whatever order the packages are given and again
 // from the lock itself (--from), and that it refuses a snapshot date before the image's creation or not before the cutoff, a cutoff less
 // than 24 hours ago, a plan that would remove a package, and a package that the verified index does not have, without writing a lock.
 //
-// install: stand-ins for dpkg, dpkg-query and id, first on PATH, so the tests change nothing on the machine and pass as any user.
+// install: stand-ins for dpkg, dpkg-query and id, first on PATH, so the tests change nothing on the machine and pass as any user. The
+// tests show that install refuses a file that does not match the lock before dpkg runs, which in CI keeps any file that the job that
+// fetched the files was made to hand over out of the installation (FU-31), and that it gives dpkg only the files the lock lists.
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -140,8 +144,25 @@ function run(args: string[], env: Record<string, string>): Promise<Result> {
 }
 
 type Source = "snapshot" | "launchpad" | "archive";
-/** What a source does for every request: the right file, 404, accept and send nothing, a wrong file, or a redirect to http://. */
-type Behaviour = "serve" | "missing" | "stall" | "wrong-size" | "wrong-hash" | "redirect-http";
+/**
+ * What a source does for every request: "serve" (the right file), "missing" (404), "stall" (accept the request and send nothing),
+ * "smaller" (the file without its last byte), "wrong-hash" (one byte changed), "larger" (the file and one more byte, announced by its
+ * Content-Length), "larger-unannounced" (the file and then more, without a Content-Length and without end, until curl closes the
+ * connection or 20 seconds have passed), "missing-large-page" (404 with a page larger than the file, as Launchpad's 404 page of 10,447
+ * bytes is larger than the smallest files of the lock), "redirect-large-body" (302 to the archive's path with a body larger than the
+ * file) or "redirect-http" (302 to the plain HTTP server).
+ */
+type Behaviour =
+  | "serve"
+  | "missing"
+  | "stall"
+  | "smaller"
+  | "wrong-hash"
+  | "larger"
+  | "larger-unannounced"
+  | "missing-large-page"
+  | "redirect-large-body"
+  | "redirect-http";
 
 /** One HTTPS server for the three sources (paths /snapshot, /launchpad and /archive) and one plain HTTP server, both local. */
 class Sources {
@@ -200,6 +221,8 @@ class Sources {
   }
 
   private answer(request: IncomingMessage, response: ServerResponse): void {
+    // curl may close the connection before the body, when it refuses the size.
+    response.on("error", () => undefined);
     const path = (request.url ?? "").replace(/^\/+/, "");
     const slash = path.indexOf("/");
     const source = slash < 0 ? path : path.slice(0, slash);
@@ -225,8 +248,39 @@ class Sources {
       response.writeHead(404).end();
       return;
     }
+    if (what === "missing-large-page") {
+      const page = Buffer.from("<p>There is no such file here.</p>\n".repeat(Math.floor(found.content.length / 10)));
+      response.writeHead(404, { "Content-Length": String(page.length) });
+      response.end(page);
+      return;
+    }
+    if (what === "redirect-large-body") {
+      const page = Buffer.from("<p>Moved.</p>\n".repeat(Math.floor(found.content.length / 5)));
+      response.writeHead(302, {
+        Location: `${this.url("archive")}/${found.pool}`,
+        "Content-Length": String(page.length),
+      });
+      response.end(page);
+      return;
+    }
+    if (what === "larger-unannounced") {
+      // Without a Content-Length, Node.js sends the body in chunks, and its end is known only when it comes.
+      response.writeHead(200);
+      response.write(found.content);
+      const more = setInterval(() => response.write(found.content.subarray(0, 1000)), 10);
+      const end = setTimeout(() => {
+        clearInterval(more);
+        response.end();
+      }, 20_000);
+      response.on("close", () => {
+        clearInterval(more);
+        clearTimeout(end);
+      });
+      return;
+    }
     let body = found.content;
-    if (what === "wrong-size") body = Buffer.concat([body, Buffer.from("!")]);
+    if (what === "smaller") body = body.subarray(0, -1);
+    if (what === "larger") body = Buffer.concat([body, Buffer.from("!")]);
     if (what === "wrong-hash") body = Buffer.concat([Buffer.from("X"), body.subarray(1)]);
     response.writeHead(200, { "Content-Length": String(body.length) });
     response.end(body);
@@ -243,6 +297,8 @@ describe.skipIf(!onLinux)("ubuntu-packages.sh fetch", { timeout: 60_000 }, () =>
   let lock: string;
   let cache: string;
   let report: string;
+  /** The file that the next fetchWith gives the script as the job summary of GitHub Actions, if any. */
+  let summary: string | undefined;
 
   beforeAll(async () => {
     certificates = mkdtempSync(join(tmpdir(), "ubuntu-packages-certificate-"));
@@ -259,6 +315,7 @@ describe.skipIf(!onLinux)("ubuntu-packages.sh fetch", { timeout: 60_000 }, () =>
     sources.requests = [];
     sources.httpRequests = [];
     sources.behaviour = {};
+    summary = undefined;
     const work = folder("ubuntu-packages-fetch-");
     lock = join(work, "ubuntu-packages.lock");
     writeFileSync(lock, lockText());
@@ -274,6 +331,7 @@ describe.skipIf(!onLinux)("ubuntu-packages.sh fetch", { timeout: 60_000 }, () =>
       UBUNTU_PACKAGES_LAUNCHPAD_URL: sources.url("launchpad"),
       UBUNTU_PACKAGES_ARCHIVE_URL: sources.url("archive"),
       UBUNTU_PACKAGES_STALL_SECONDS: "2",
+      ...(summary === undefined ? {} : { GITHUB_STEP_SUMMARY: summary }),
     });
     return run(["fetch", "--report", report, lock, cache], env);
   }
@@ -294,6 +352,9 @@ describe.skipIf(!onLinux)("ubuntu-packages.sh fetch", { timeout: 60_000 }, () =>
   }
 
   it("downloads every file from the first source and checks it", async () => {
+    // Each file has exactly the size that curl gets as its --max-filesize.
+    const summaryFile = join(folder("ubuntu-packages-summary-"), "summary.md");
+    summary = summaryFile;
     const result = await fetchWith({ snapshot: "serve", launchpad: "serve", archive: "serve" });
     expect(result.status, result.stderr).toBe(0);
     expectCacheHoldsEveryFile();
@@ -303,6 +364,13 @@ describe.skipIf(!onLinux)("ubuntu-packages.sh fetch", { timeout: 60_000 }, () =>
       2, 2, 0, 0, 0,
     ]);
     expect(counts["bytes"]).toBe(first.content.length + second.content.length);
+    // In CI, fetch runs in a job of its own, whose job summary says where the files came from.
+    const text = readFileSync(summaryFile, "utf8");
+    expect(text).toContain("### Ubuntu package files");
+    const megabytes = ((first.content.length + second.content.length) / 1e6).toFixed(1);
+    expect(text).toContain(
+      `The 2 files of \`${lock}\` (${megabytes} MB), each checked against its size and SHA-256: 0 from the cache, 2 from snapshot.ubuntu.com, 0 from Launchpad, 0 from archive.ubuntu.com, in `,
+    );
   });
 
   it("moves to the next source when a download fails", async () => {
@@ -354,16 +422,60 @@ describe.skipIf(!onLinux)("ubuntu-packages.sh fetch", { timeout: 60_000 }, () =>
     expect(readdirSync(cache)).toEqual([]);
   });
 
-  for (const wrong of ["wrong-size", "wrong-hash"] as const) {
+  for (const wrong of ["smaller", "wrong-hash"] as const) {
     it(`stops without trying another source after a size or SHA-256 mismatch (${wrong})`, async () => {
       const result = await fetchWith({ snapshot: wrong, launchpad: "serve", archive: "serve" });
       expect(result.status).not.toBe(0);
-      for (const p of packages)
-        expect(result.stderr).toContain(`${p.file} from ${sources.url("snapshot")}/${snapshot}/${p.pool} has`);
+      for (const p of packages) {
+        const changed = Buffer.concat([Buffer.from("X"), p.content.subarray(1)]);
+        const shown = wrong === "wrong-hash" ? `the SHA-256 ${sha256(changed)}` : `${p.content.length - 1} bytes`;
+        expect(result.stderr).toContain(`${p.file} from ${sources.url("snapshot")}/${snapshot}/${p.pool} has ${shown}`);
+      }
       expect(result.stderr).toContain("no other source is tried");
-      expect(result.stderr).toContain(wrong === "wrong-hash" ? "SHA-256" : "bytes");
       expect(new Set(sources.requests.map(([source]) => source))).toEqual(new Set(["snapshot"]));
       expect(readdirSync(cache)).toEqual([]);
+    });
+  }
+
+  // curl gets the locked size as --max-filesize: it refuses a file that announces more, and stops one that grows past it, which without
+  // the bound would go on for 20 seconds here.
+  for (const larger of ["larger", "larger-unannounced"] as const) {
+    it(`cuts a larger file off at the locked size and stops without trying another source (${larger})`, async () => {
+      const started = performance.now();
+      const result = await fetchWith({ snapshot: larger, launchpad: "serve", archive: "serve" });
+      const elapsed = (performance.now() - started) / 1000;
+      expect(result.status).not.toBe(0);
+      for (const p of packages) {
+        expect(result.stderr).toContain(
+          `${p.file} from ${sources.url("snapshot")}/${snapshot}/${p.pool} has more than the ${p.content.length} bytes that the lock pins, so curl stopped the download there (curl: (63) `,
+        );
+      }
+      expect(result.stderr).toContain("no other source is tried");
+      expect(new Set(sources.requests.map(([source]) => source))).toEqual(new Set(["snapshot"]));
+      expect(readdirSync(cache)).toEqual([]);
+      expect(elapsed).toBeLessThan(10);
+    });
+  }
+
+  // curl applies --max-filesize to every response with a body, before --fail looks at its status: such a response is no file.
+  for (const [response, status] of [
+    ["missing-large-page", 404],
+    ["redirect-large-body", 302],
+  ] as const) {
+    it(`moves to the next source after an error page or a redirect larger than the file (${response})`, async () => {
+      const result = await fetchWith({ snapshot: response, launchpad: "serve", archive: "serve" });
+      expect(result.status, result.stderr).toBe(0);
+      expectCacheHoldsEveryFile();
+      expect(reportCounts()["launchpad"]).toBe(2);
+      expect(new Set(sources.requests.map(([source]) => source))).toEqual(new Set(["snapshot", "launchpad"]));
+      for (const p of packages) {
+        expect(result.stderr).toContain(
+          `${p.file}: could not download from ${sources.url("snapshot")}/${snapshot}/${p.pool} (curl: (63) `,
+        );
+      }
+      expect(result.stderr).toContain(
+        `, on a response with the HTTP status ${status}, which is not the file); trying the next source`,
+      );
     });
   }
 
@@ -395,6 +507,7 @@ describe.skipIf(!onLinux)("ubuntu-packages.sh fetch", { timeout: 60_000 }, () =>
     expect(result.stderr).toContain(
       `${first.file} in the cache has the SHA-256 ${sha256(bad)}, but the lock pins ${first.sha256}`,
     );
+    expect(result.stderr).toContain("delete every cache entry of the repository");
     expect(result.stderr).toContain("change the version in the cache key");
     expect(sources.requests.map(([, name]) => name)).not.toContain(first.file);
     expect(readFileSync(join(cache, first.file)).equals(bad)).toBe(true); // left as it was, for whoever investigates
@@ -665,20 +778,26 @@ describe.skipIf(!onLinux)("ubuntu-packages.sh install", { timeout: 60_000 }, () 
     writeFileSync(state, packages.map((p) => `${p.name} ii ${p.version}\n`).join(""));
   });
 
-  function install(audit = ""): Promise<Result> {
+  function install(audit = "", summary?: string): Promise<Result> {
     const env = cleanEnvironment({
       PATH: `${bin}${delimiter}${process.env["PATH"] ?? ""}`,
       FAKE_DPKG_LOG: log,
       FAKE_DPKG_AUDIT: audit,
       FAKE_DPKG_STATE: state,
+      ...(summary === undefined ? {} : { GITHUB_STEP_SUMMARY: summary }),
     });
     return run(["install", lock, cache], env);
   }
 
   it("replays the plan and succeeds when dpkg reports everything installed", async () => {
-    const result = await install();
+    const summary = join(folder("ubuntu-packages-summary-"), "summary.md");
+    const result = await install("", summary);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr).toContain("installed the 2 packages");
+    const megabytes = ((first.content.length + second.content.length) / 1e6).toFixed(1);
+    const checked = `Package files: 2 files (${megabytes} MB), each checked against the lock again before dpkg saw any of them.`;
+    expect(result.stderr).toContain(checked);
+    expect(readFileSync(summary, "utf8")).toContain(checked);
     const options = "--no-triggers --force-confdef --force-confold";
     expect(readFileSync(log, "utf8").trimEnd().split("\n")).toEqual([
       `--unpack --auto-deconfigure ${options} ${first.file} ${second.file}`,
@@ -686,6 +805,36 @@ describe.skipIf(!onLinux)("ubuntu-packages.sh install", { timeout: 60_000 }, () 
       "--configure --pending",
       "--audit",
     ]);
+  });
+
+  // In CI the files come from the job that fetched them, which restored the cache (FU-31): this check, against the lock of the installing
+  // job's own checkout, is what keeps any other file out of the installation.
+  const changed = Buffer.concat([Buffer.from("X"), second.content.subarray(1)]);
+  const wrongFiles: Array<[string, Buffer | undefined, string]> = [
+    ["another SHA-256", changed, `in CACHE has the SHA-256 ${sha256(changed)}, but the lock pins ${second.sha256}`],
+    [
+      "another size",
+      Buffer.concat([second.content, Buffer.from("!")]),
+      `in CACHE has ${second.content.length + 1} bytes, but the lock pins ${second.content.length}`,
+    ],
+    ["missing", undefined, "is not in CACHE"],
+  ];
+  for (const [name, content, shown] of wrongFiles) {
+    it(`refuses a file that does not match the lock before dpkg runs (${name})`, async () => {
+      if (content === undefined) rmSync(join(cache, second.file));
+      else writeFileSync(join(cache, second.file), content);
+      const result = await install();
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain(`${second.file} ${shown.replace("CACHE", cache)}`);
+      expect(existsSync(log), "dpkg ran").toBe(false);
+    });
+  }
+
+  it("gives dpkg only the files that the lock lists", async () => {
+    writeFileSync(join(cache, "extra_1.0_amd64.deb"), "a file that the lock does not list");
+    const result = await install();
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(log, "utf8")).not.toContain("extra_1.0_amd64.deb");
   });
 
   it("fails when dpkg --audit reports a problem", async () => {

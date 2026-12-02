@@ -9,8 +9,11 @@
 // runs apt or names a snapshot date, so the lock is the only place where CI's packages are chosen. On developers' machines
 // scripts/dev-setup.sh still installs the browsers' libraries with apt, from APT_PACKAGES at APT_SNAPSHOT; every one of those packages
 // must be a requested package of the lock, and the date the lock's, so that in the container dev-setup finds them all installed and never
-// falls back to apt. Each check is also tested on a broken example, so that a check that can no longer fail is noticed. The files are
-// read as text.
+// falls back to apt. They also check that no job that installs the packages unpacks the cache of package files, and that the jobs that do
+// run without a container, may only read and keep their artifact for a day (FU-31): actions/cache unpacks an entry with tar's
+// absolute-names option, so an entry planted by an earlier run could write anywhere in the job that restores it, which therefore hands
+// only the checked files on, as an artifact. Each check is also tested on a broken example, so that a check that can no longer fail is
+// noticed. The files are read as text.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -237,6 +240,29 @@ function installingJobs(workflow: string): Map<string, string[] | null> {
   return result;
 }
 
+/** actions/cache, or its restore or save action, in a step's `uses:`. */
+const cacheAction = /^(?:-\s+)?uses:\s*actions\/cache(?:\/restore|\/save)?@/;
+
+/** The jobs of a workflow that restore or save a cache with actions/cache, each with the lines of its body. */
+function cacheJobs(workflow: string): Map<string, string[]> {
+  return new Map([...jobBodies(workflow)].filter(([, body]) => body.some((line) => cacheAction.test(line.trim()))));
+}
+
+/** The lines of a job's permissions that let its token write: a scope set to write, or write-all for every scope. */
+function writePermissions(body: string[]): string[] {
+  const found: string[] = [];
+  body.forEach((line, index) => {
+    const entry = keyOf(line);
+    if (entry?.key !== "permissions") return;
+    if (entry.value === "write-all") found.push(line.trim());
+    for (const inner of body.slice(index + 1)) {
+      if (indentOf(inner) <= entry.indent) break;
+      if (keyOf(inner)?.value === "write") found.push(inner.trim());
+    }
+  });
+  return found;
+}
+
 // apt, its --snapshot option, or a snapshot ID such as 20261111T000000Z (for example a workflow variable that holds one).
 const aptCommand =
   /\bapt(?:-get)?\s+(?:-\S+\s+)*(?:install|update|upgrade|dist-upgrade|full-upgrade)\b|--snapshot\b|\bapt-get\b|\b\d{8}T\d{6}Z\b/;
@@ -296,6 +322,33 @@ describe("deps/ubuntu-packages.lock", () => {
     for (const [name, text] of workflows()) {
       expect(aptLines(text), `${name} runs apt or names a snapshot date; install from the lock instead`).toEqual([]);
     }
+  });
+
+  it("is never installed by a job that unpacks a cache", () => {
+    for (const [name, text] of workflows()) {
+      const caching = cacheJobs(text);
+      const both = [...installingJobs(text).keys()].filter((job) => caching.has(job)).sort();
+      expect(
+        both,
+        `${name}: these jobs install the lock and restore or save a cache; restore it in a job of its own`,
+      ).toEqual([]);
+    }
+  });
+
+  it("comes from jobs that unpack the cache without a container, may only read and keep their artifact for a day", () => {
+    const found: string[] = [];
+    for (const [name, text] of workflows()) {
+      for (const [job, body] of cacheJobs(text)) {
+        found.push(`${name}: ${job}`);
+        expect(containerImages(body), `${name}: job ${job} restores a cache in a container`).toBeNull();
+        expect(writePermissions(body), `${name}: job ${job} restores a cache and may write`).toEqual([]);
+        expect(body.filter((line) => line.includes("retention-days:")).map((line) => line.trim())).toEqual([
+          "retention-days: 1",
+        ]);
+      }
+    }
+    // The job FU-31 added; if the reader stopped finding it, the checks above would pass without checking anything.
+    expect(found).toContain("ci.yml: ubuntu-packages");
   });
 
   it("requests every package of scripts/dev-setup.sh's APT_PACKAGES, at its APT_SNAPSHOT", () => {
@@ -373,6 +426,42 @@ jobs:
       - run: echo hello
 `;
 
+const exampleCacheWorkflow = `name: Example
+on:
+  pull_request:
+jobs:
+  files:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # check out the repository
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - run: sh scripts/ubuntu-packages.sh fetch deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          retention-days: 1
+  both:
+    runs-on: ubuntu-24.04
+    container: ${otherImage}
+    permissions: write-all
+    steps:
+      - name: Restore
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - run: sh scripts/ubuntu-packages.sh install deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
+  writer:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write # for example to delete caches
+    steps:
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  installer:
+    runs-on: ubuntu-24.04
+    steps:
+      # uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 is only mentioned here
+      - run: sh scripts/ubuntu-packages.sh install deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
+`;
+
 const exampleDevSetup = `#!/usr/bin/env bash
 APT_SNAPSHOT=20261111T000000Z # the lock's snapshot
 APT_PACKAGES='
@@ -444,6 +533,22 @@ describe("the checks of the lock themselves, on broken examples", () => {
       outside: null,
       matrix: [baseImage],
       "matrix-other": [otherImage],
+    });
+  });
+
+  it("find a job that installs the lock and unpacks a cache, or unpacks one in a container or with write access", () => {
+    const jobs = cacheJobs(exampleCacheWorkflow);
+    expect([...jobs.keys()].sort()).toEqual(["both", "files", "writer"]);
+    expect([...installingJobs(exampleCacheWorkflow).keys()].filter((job) => jobs.has(job))).toEqual(["both"]);
+    expect(Object.fromEntries([...jobs].map(([job, body]) => [job, containerImages(body)]))).toEqual({
+      files: null,
+      both: [otherImage],
+      writer: null,
+    });
+    expect(Object.fromEntries([...jobs].map(([job, body]) => [job, writePermissions(body)]))).toEqual({
+      files: [],
+      both: ["permissions: write-all"],
+      writer: ["actions: write # for example to delete caches"],
     });
   });
 
