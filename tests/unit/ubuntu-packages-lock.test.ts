@@ -12,8 +12,11 @@
 // falls back to apt. They also check that no job that installs the packages unpacks the cache of package files, and that the jobs that do
 // run without a container, may only read and keep their artifact for a day (FU-31): actions/cache unpacks an entry with tar's
 // absolute-names option, so an entry planted by an earlier run could write anywhere in the job that restores it, which therefore hands
-// only the checked files on, as an artifact. Each check is also tested on a broken example, so that a check that can no longer fail is
-// noticed. The files are read as text.
+// only the checked files on, as an artifact. Every required check that needs such a job, directly or through other jobs, runs even when the
+// job it needs failed, and fails at its first step unless that job succeeded, because GitHub skips a job whose needs failed and counts a
+// skipped required check as passed; the required checks are those of docs/scripts/github-settings.py, by the names GitHub reports, which
+// for the "pnpm verify" jobs come from their matrix. Each check is also tested on a broken example, so that a check that can no longer fail
+// is noticed. The files are read as text.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -263,6 +266,172 @@ function writePermissions(body: string[]): string[] {
   return found;
 }
 
+// The checks that main's ruleset requires in bayan-web, by the names that GitHub shows for their jobs: REPOSITORIES["bayan-web"] and
+// EVERY_REPOSITORY_CHECKS in docs/scripts/github-settings.py, which apply them (copied from docs at 5f5c203). A job that one of them names
+// and that needs a job that unpacks the cache, directly or through other jobs, must fail, not be skipped, when that job failed (the test
+// "fails, rather than being skipped, ..." below). The three "pnpm verify" checks are the names of one job, ci.yml's verify, whose name
+// comes from its matrix.
+const requiredChecks: ReadonlySet<string> = new Set([
+  "Engine package (bayan-core.pin)",
+  "pnpm verify (ubuntu-24.04)",
+  "pnpm verify (macos-15)",
+  "pnpm verify (macos-26-intel)",
+  "CodeQL (javascript-typescript)",
+  "DCO",
+  "REUSE lint",
+  "No update bots",
+  "pip-audit",
+  "Workflow lint",
+  "CodeQL (actions)",
+  "CodeQL (python)",
+]);
+
+/** The lines below line `index` that are indented deeper than its key: the value of a key whose value is a mapping or a list. */
+function linesBelow(lines: string[], index: number): string[] {
+  const keyIndent = keyOf(lines[index] ?? "")?.indent ?? indentOf(lines[index] ?? "");
+  const end = lines.findIndex((line, lineIndex) => lineIndex > index && indentOf(line) <= keyIndent);
+  return lines.slice(index + 1, end < 0 ? lines.length : end);
+}
+
+/** The keys of a job's own mapping, each with the index of its line in the body and its value without comment or quotes. */
+function jobKeys(body: string[]): Map<string, { index: number; value: string }> {
+  const keys = new Map<string, { index: number; value: string }>();
+  body.forEach((line, index) => {
+    const entry = keyOf(line);
+    if (entry !== undefined && indentOf(line) === indentOf(body[0] ?? "") && !keys.has(entry.key))
+      keys.set(entry.key, { index, value: entry.value });
+  });
+  return keys;
+}
+
+/** The items of a list, as `[a, b]` on the key's line (`value`) or as lines `- a` below it (`below`), each without comment or quotes. */
+function listItems(value: string, below: string[]): string[] {
+  if (value.startsWith("["))
+    return value
+      .replace(/^\[|\]$/g, "")
+      .split(",")
+      .map(stripComment)
+      .filter(Boolean);
+  if (value !== "") return [value];
+  const itemIndent = indentOf(below[0] ?? "");
+  return below
+    .filter((line) => indentOf(line) === itemIndent && line.trimStart().startsWith("- "))
+    .map((line) => stripComment(line.trimStart().slice(2)));
+}
+
+/** The jobs that a job needs: `needs: <job>`, `needs: [<job>, ...]` or a list below `needs:`. */
+function jobNeeds(body: string[]): string[] {
+  const needs = jobKeys(body).get("needs");
+  return needs === undefined ? [] : listItems(needs.value, linesBelow(body, needs.index));
+}
+
+/** The lines of a job's matrix (below `strategy:` and its `matrix:`), or null when the job has none. */
+function matrixLines(body: string[]): string[] | null {
+  const strategy = jobKeys(body).get("strategy");
+  if (strategy === undefined) return null;
+  const lines = linesBelow(body, strategy.index);
+  const index = lines.findIndex((line) => indentOf(line) === indentOf(lines[0] ?? "") && keyOf(line)?.key === "matrix");
+  return index < 0 ? null : linesBelow(lines, index);
+}
+
+/**
+ * Every value that a job's matrix gives `key`, in its own list (`key: [a, b]` or a list below `key:`) and in its `include` entries. It
+ * reads more values than runs may have (an `exclude` entry, for example, is read as more values), which only makes the checks that use
+ * them stricter. Throws for a value from an expression, which a reader of the text cannot know.
+ */
+function matrixValues(job: string, body: string[], key: string): string[] {
+  const lines = matrixLines(body) ?? [];
+  const values = new Set<string>();
+  lines.forEach((line, index) => {
+    const entry = keyOf(line);
+    if (entry?.key !== key) return;
+    if (entry.value.startsWith("${{"))
+      throw new Error(`job ${job}: its matrix gives ${key} the value of an expression`);
+    for (const value of listItems(entry.value, linesBelow(lines, index))) values.add(value);
+  });
+  return [...values];
+}
+
+/**
+ * The names under which GitHub reports a job's runs, which are the names that a ruleset requires: its `name:` (or its key, without one),
+ * with each `${{ matrix.<key> }}` replaced by every value that the job's matrix gives that key. Throws for a name with any other
+ * expression, and for a job with a matrix whose name uses none of its values (GitHub then adds each run's values in parentheses), which
+ * this reader does not model, so that a job it cannot name fails the test instead of passing unchecked.
+ */
+function checkNames(job: string, body: string[]): string[] {
+  const name = jobKeys(body).get("name")?.value ?? job;
+  const expressions = [...name.matchAll(/\$\{\{(.*?)\}\}/g)];
+  if (expressions.length === 0 && matrixLines(body) !== null)
+    throw new Error(`job ${job} has a matrix, but its name ${name} uses none of its values`);
+  let names = [name];
+  for (const [expression, inner = ""] of expressions) {
+    const key = /^\s*matrix\.([A-Za-z0-9_-]+)\s*$/.exec(inner)?.[1];
+    if (key === undefined)
+      throw new Error(`job ${job}: its name ${name} has an expression other than a value of its matrix`);
+    const values = matrixValues(job, body, key);
+    if (values.length === 0) throw new Error(`job ${job}: its name uses matrix.${key}, which its matrix does not give`);
+    names = names.flatMap((partial) => values.map((value) => partial.replace(expression, () => value)));
+  }
+  return names;
+}
+
+/** The lines of a job's first step: the first list item below `steps:`, up to the next item. */
+function firstStep(body: string[]): string[] {
+  const steps = jobKeys(body).get("steps");
+  if (steps === undefined) return [];
+  const lines = linesBelow(body, steps.index);
+  const itemIndent = indentOf(lines[0] ?? "");
+  const next = lines.findIndex(
+    (line, index) => index > 0 && indentOf(line) === itemIndent && line.trimStart().startsWith("-"),
+  );
+  return lines.slice(0, next < 0 ? lines.length : next);
+}
+
+/** `if: ${{ !cancelled() }}`, with or without the expression's braces, in any spacing. */
+const notCancelled = /^(?:\$\{\{\s*!\s*cancelled\(\s*\)\s*\}\}|!\s*cancelled\(\s*\))$/;
+const skippedWhenNeedsFail = `it does not run with if: \${{ !cancelled() }}, so GitHub skips it when a job it needs failed`;
+
+/**
+ * What keeps a job that needs the job `needed` from failing when that job failed: GitHub skips a job whose needs failed, unless the job
+ * runs with `if: ${{ !cancelled() }}`, and the job's first step must then fail unless `needed` succeeded, before anything else runs.
+ */
+function guardProblems(body: string[], needed: string): string[] {
+  const problems: string[] = [];
+  if (!notCancelled.test(jobKeys(body).get("if")?.value ?? "")) problems.push(skippedWhenNeedsFail);
+  const step = firstStep(body);
+  const result = new RegExp(`^\\$\\{\\{\\s*needs\\.${needed.replace(/[^A-Za-z0-9_]/g, "\\$&")}\\.result\\s*\\}\\}$`);
+  const variables = step.flatMap((line) => {
+    const entry = keyOf(line);
+    return entry !== undefined && result.test(entry.value) ? [entry.key] : [];
+  });
+  const script = step.join("\n");
+  if (!variables.some((variable) => script.includes(`"$${variable}" != success`)) || !script.includes("exit 1"))
+    problems.push(`its first step does not stop the job unless ${needed} succeeded`);
+  return problems;
+}
+
+/**
+ * Each job that `required` names and that needs a job that unpacks the cache, directly or through other jobs, with what keeps it from
+ * failing when that job failed. The guard belongs on each job it needs directly on the way: a job's `needs` context holds only those,
+ * and a job skipped on the way is not a success either.
+ */
+function unguardedRequiredJobs(workflow: string, required: ReadonlySet<string>): Map<string, string[]> {
+  const bodies = jobBodies(workflow);
+  const caching = new Set(cacheJobs(workflow).keys());
+  const needs = new Map([...bodies].map(([job, body]) => [job, jobNeeds(body)]));
+  const reachesTheCache = (job: string, seen: ReadonlySet<string>): boolean =>
+    caching.has(job) ||
+    (needs.get(job) ?? []).some((needed) => !seen.has(needed) && reachesTheCache(needed, new Set([...seen, job])));
+  const result = new Map<string, string[]>();
+  for (const [job, body] of bodies) {
+    const onTheWay = (needs.get(job) ?? []).filter((needed) => reachesTheCache(needed, new Set([job])));
+    if (onTheWay.length === 0 || !checkNames(job, body).some((name) => required.has(name))) continue;
+    const problems = onTheWay.flatMap((needed) => guardProblems(body, needed));
+    result.set(job, problems);
+  }
+  return result;
+}
+
 // apt, its --snapshot option, or a snapshot ID such as 20261111T000000Z (for example a workflow variable that holds one).
 const aptCommand =
   /\bapt(?:-get)?\s+(?:-\S+\s+)*(?:install|update|upgrade|dist-upgrade|full-upgrade)\b|--snapshot\b|\bapt-get\b|\b\d{8}T\d{6}Z\b/;
@@ -349,6 +518,23 @@ describe("deps/ubuntu-packages.lock", () => {
     }
     // The job FU-31 added; if the reader stopped finding it, the checks above would pass without checking anything.
     expect(found).toContain("ci.yml: ubuntu-packages");
+  });
+
+  it("fails, rather than being skipped, in every required check that needs a job that unpacks the cache", () => {
+    const found: string[] = [];
+    const reported = new Set<string>();
+    for (const [name, text] of workflows()) {
+      for (const [job, body] of jobBodies(text)) for (const check of checkNames(job, body)) reported.add(check);
+      for (const [job, problems] of unguardedRequiredJobs(text, requiredChecks)) {
+        found.push(`${name}: ${job}`);
+        expect(problems, `${name}: job ${job} is a required check that a failed job it needs could skip`).toEqual([]);
+      }
+    }
+    // The required jobs that need a job that unpacks the cache (FU-31): ci.yml's verify, the three "pnpm verify" checks, whose names come
+    // from its matrix. If the reader stopped finding it, or a required check were no longer the name of any job (so that the copy above
+    // and the workflows disagree), the check above would pass without checking anything.
+    expect(found).toContain("ci.yml: verify");
+    expect([...requiredChecks].filter((check) => !reported.has(check))).toEqual([]);
   });
 
   it("requests every package of scripts/dev-setup.sh's APT_PACKAGES, at its APT_SNAPSHOT", () => {
@@ -462,6 +648,191 @@ jobs:
       - run: sh scripts/ubuntu-packages.sh install deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
 `;
 
+const exampleGuardWorkflow = `name: Example
+on:
+  pull_request:
+jobs:
+  files:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  other:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo other
+  guarded:
+    name: Guarded
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Stop unless the files were fetched
+        env:
+          RESULT: \${{ needs.files.result }}
+        run: |
+          if [ "$RESULT" != success ]; then
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  listed:
+    name: Listed
+    needs:
+      - other
+      - files
+    if: "!cancelled()"
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          FILES: \${{ needs.files.result }} # the job that unpacks the cache
+        run: if [ "$FILES" != success ]; then exit 1; fi
+  skipped:
+    name: Skipped
+    needs: [other, files]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  always:
+    name: Always
+    needs: files
+    if: \${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  late:
+    name: Late
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  wrong-job:
+    name: Wrong job
+    needs: [other, files]
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.other.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  not-required:
+    name: Not required
+    needs: files
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo a failed files job skips this job, and no ruleset requires it
+  upload:
+    name: Upload
+    needs: not-required
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.not-required.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  upload-skipped:
+    name: Upload skipped
+    needs: not-required
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.not-required.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  upload-far-guard:
+    name: Upload far guard
+    needs: not-required
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      # A job's needs context holds only the jobs it needs directly: needs.files is empty here, so this guard checks nothing useful.
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  unrelated:
+    name: Unrelated
+    needs: other
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo needs no job that unpacks the cache
+  matrix:
+    name: Matrix (\${{ matrix.runner }})
+    needs: [other, files]
+    if: \${{ !cancelled() }}
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+        include:
+          - runner: ubuntu-24.04
+            container:
+              image: ${baseImage}
+          - runner: windows-2025
+    runs-on: \${{ matrix.runner }}
+    container: \${{ matrix.container || '' }}
+    steps:
+      - env:
+          FILES: \${{ needs.files.result }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ] && [ "$FILES" != success ]; then
+            exit 1
+          fi
+  matrix-skipped:
+    name: Matrix skipped (\${{ matrix.os }})
+    needs: files
+    strategy:
+      matrix:
+        os:
+          - ubuntu-24.04
+          - macos-15
+    runs-on: \${{ matrix.os }}
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  matrix-other:
+    name: Matrix other (\${{ matrix.runner }})
+    needs: files
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04]
+    runs-on: \${{ matrix.runner }}
+    steps:
+      - run: echo no run of this job has a name that the ruleset requires
+`;
+
+/** Jobs whose names this reader cannot tell. */
+const exampleNameWorkflow = `name: Example
+on:
+  pull_request:
+jobs:
+  event:
+    name: Build (\${{ github.event_name }})
+    runs-on: ubuntu-24.04
+  unnamed-values:
+    name: Build
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: \${{ matrix.runner }}
+  computed:
+    name: Build (\${{ matrix.runner }})
+    strategy:
+      matrix:
+        runner: \${{ fromJSON(vars.RUNNERS) }}
+    runs-on: ubuntu-24.04
+  missing:
+    name: Build (\${{ matrix.os }})
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04]
+    runs-on: \${{ matrix.runner }}
+`;
+
 const exampleDevSetup = `#!/usr/bin/env bash
 APT_SNAPSHOT=20261111T000000Z # the lock's snapshot
 APT_PACKAGES='
@@ -550,6 +921,60 @@ describe("the checks of the lock themselves, on broken examples", () => {
       both: ["permissions: write-all"],
       writer: ["actions: write # for example to delete caches"],
     });
+  });
+
+  it("find a required job that a failed job it needs could skip, also when its name comes from its matrix", () => {
+    const required = new Set([
+      ...[
+        "Guarded",
+        "Listed",
+        "Skipped",
+        "Always",
+        "Late",
+        "Wrong job",
+        "Upload",
+        "Upload skipped",
+        "Upload far guard",
+        "Unrelated",
+      ],
+      "Matrix (windows-2025)", // a value of an include entry
+      "Matrix skipped (macos-15)", // a value of a list below the key
+      "Matrix other (macos-15)", // not a value of that job's matrix
+    ]);
+    const problems = unguardedRequiredJobs(exampleGuardWorkflow, required);
+    const skipped = skippedWhenNeedsFail;
+    // "unrelated" needs no job that unpacks the cache, not even through others, and no name of "matrix-other" is required.
+    expect(Object.fromEntries(problems)).toEqual({
+      guarded: [],
+      listed: [],
+      skipped: [skipped],
+      always: [skipped],
+      late: ["its first step does not stop the job unless files succeeded"],
+      "wrong-job": ["its first step does not stop the job unless files succeeded"],
+      // Through another job: the guard belongs on the job needed directly on the way.
+      upload: [],
+      "upload-skipped": [skipped],
+      "upload-far-guard": ["its first step does not stop the job unless not-required succeeded"],
+      matrix: [],
+      "matrix-skipped": [skipped],
+    });
+    const bodies = jobBodies(exampleGuardWorkflow);
+    const names = (job: string): string[] => checkNames(job, bodies.get(job) ?? []);
+    expect(names("matrix")).toEqual(["Matrix (ubuntu-24.04)", "Matrix (macos-15)", "Matrix (windows-2025)"]);
+    expect(names("matrix-skipped")).toEqual(["Matrix skipped (ubuntu-24.04)", "Matrix skipped (macos-15)"]);
+    expect(names("matrix-other")).toEqual(["Matrix other (ubuntu-24.04)"]);
+    expect(names("files")).toEqual(["files"]); // a job without a name is reported under its key
+    expect(jobNeeds(bodies.get("listed") ?? [])).toEqual(["other", "files"]);
+  });
+
+  it("refuse to name a job whose name this reader cannot tell, instead of passing it unchecked", () => {
+    const bodies = jobBodies(exampleNameWorkflow);
+    expect(() => checkNames("event", bodies.get("event") ?? [])).toThrow(
+      "an expression other than a value of its matrix",
+    );
+    expect(() => checkNames("unnamed-values", bodies.get("unnamed-values") ?? [])).toThrow("uses none of its values");
+    expect(() => checkNames("computed", bodies.get("computed") ?? [])).toThrow("the value of an expression");
+    expect(() => checkNames("missing", bodies.get("missing") ?? [])).toThrow("which its matrix does not give");
   });
 
   it("find a workflow that runs apt or names a snapshot date", () => {
