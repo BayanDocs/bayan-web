@@ -12,6 +12,9 @@
 //   navigator.clipboard.write during the event's user activation, as a ClipboardItem whose data are promises of the engine's answer
 //   (Safari accepts a write only then). Where the answer lacks a format, as when nothing is selected, the promise is rejected and the
 //   clipboard keeps what it held (measured in all three engines).
+// - The Edit group's Paste has no paste event, so it reads with navigator.clipboard.read(), but only where that asks the browser for no
+//   standing permission (clipboardReadGate below, threat T18): Chromium would ask the user to let the whole origin read the clipboard
+//   for good, after which any later script of the origin could read it without a user action.
 
 import type { ClipboardItem as ClipboardContent } from "../engine/protocol.ts";
 import { MAX_BLOB_BYTES } from "../engine/protocol.ts";
@@ -93,7 +96,10 @@ export function readPaste(
       continue;
     }
     if (!data.types.includes(format)) continue;
-    const bytes = encoder.encode(data.getData(format));
+    const text = data.getData(format);
+    // UTF-8 has at least as many bytes as the string has UTF-16 code units, so a longer string cannot fit, and is not encoded at all.
+    if (text.length > maxBytes) continue;
+    const bytes = encoder.encode(text);
     if (bytes.byteLength > 0 && bytes.byteLength <= maxBytes) {
       pending.push(Promise.resolve({ mime: format, blob: bufferOf(bytes) }));
     }
@@ -122,6 +128,42 @@ export async function readClipboard(
     if (blob.size > 0 && blob.size <= maxBytes) read.push({ mime: format, blob: await blob.arrayBuffer() });
   }
   return read;
+}
+
+/** Whether the Edit group's Paste may call navigator.clipboard.read() now (clipboardReadGate). */
+export interface ClipboardReadGate {
+  mayRead(): boolean;
+}
+
+/**
+ * Decides whether the Edit group's Paste may read the clipboard with navigator.clipboard.read() (§14.5, threat T18): never where the call
+ * would ask the browser for a standing permission. Chromium gates read() by the site permission clipboard-read, and a user's "Allow"
+ * would let every later load of the origin read the clipboard without any action of the user. The permission's state is queried once,
+ * which asks the user nothing, and the browser keeps the answer up to date: `granted`, which the user gave the site by their own choice,
+ * allows reading; `prompt` and `denied` do not, and the Paste then points to the keyboard. A browser that has no such permission, whose
+ * query refuses the name with a TypeError (Firefox and WebKit, measured for WEB-005) or that has no Permissions API, confirms each read
+ * with the user itself and keeps nothing, so reading is allowed. Until the query answers, and after any other failure, it is not.
+ */
+export function clipboardReadGate(permissions: Pick<Permissions, "query"> | undefined): ClipboardReadGate {
+  if (permissions === undefined) return { mayRead: () => true };
+  let mayRead: () => boolean = () => false;
+  let query: Promise<PermissionStatus>;
+  try {
+    // The name is not in TypeScript's list of permission names, which follows the browsers that know it.
+    query = permissions.query({ name: "clipboard-read" } as unknown as PermissionDescriptor);
+  } catch (error) {
+    query = Promise.reject(error);
+  }
+  query.then(
+    (status) => {
+      mayRead = () => status.state === "granted";
+    },
+    (error: unknown) => {
+      const unknownPermission = error instanceof TypeError;
+      mayRead = () => unknownPermission;
+    },
+  );
+  return { mayRead: () => mayRead() };
 }
 
 /**

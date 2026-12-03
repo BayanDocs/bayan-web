@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  clipboardReadGate,
   type PasteData,
   readClipboard,
   readPaste,
@@ -99,6 +100,21 @@ describe("a paste", () => {
     expect((await readPaste(data, ["text/html"], 15)).map((item) => item.mime)).toEqual(["text/html"]);
     const big = new Blob([new Uint8Array(9)], { type: "image/png" });
     expect(await readPaste(pasteData({}, { "image/png": big }), ["image/png"], 8)).toEqual([]);
+  });
+
+  it("does not encode a string that has more UTF-16 code units than a blob may have bytes, since its UTF-8 could not fit", async () => {
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+    try {
+      expect(await readPaste(pasteData({ "text/plain": "123456789" }), ["text/plain"], 8)).toEqual([]);
+      expect(encode).not.toHaveBeenCalled();
+      // Eight code units can still fit, and are encoded: here as eight bytes.
+      expect(
+        (await readPaste(pasteData({ "text/plain": "12345678" }), ["text/plain"], 8)).map((item) => item.mime),
+      ).toEqual(["text/plain"]);
+      expect(encode).toHaveBeenCalledTimes(1);
+    } finally {
+      encode.mockRestore();
+    }
   });
 
   it("takes everything from the event's data before it returns, since the data can be read only during the event", async () => {
@@ -204,5 +220,71 @@ describe("the Edit group's Paste", () => {
     await expect(readClipboard({}, ["text/plain"])).rejects.toThrow(/cannot read/);
     const refusing = { read: () => Promise.reject(new DOMException("Not allowed", "NotAllowedError")) };
     await expect(readClipboard(refusing, ["text/plain"])).rejects.toThrow(/Not allowed/);
+  });
+});
+
+describe("the Edit group's Paste and the clipboard-read permission (threat T18)", () => {
+  /** A stand-in for navigator.permissions whose query answers with a PermissionStatus in `state`, or fails with `error`. */
+  const permissions = (answer: { state: PermissionState } | { error: unknown } | { throws: unknown }) => {
+    const asked: unknown[] = [];
+    const status = "state" in answer ? { state: answer.state } : null;
+    return {
+      asked,
+      status,
+      query: (descriptor: PermissionDescriptor) => {
+        asked.push(descriptor);
+        if ("throws" in answer) throw answer.throws;
+        return status !== null
+          ? Promise.resolve(status as PermissionStatus)
+          : Promise.reject((answer as { error: unknown }).error);
+      },
+    };
+  };
+  /** Lets the query's answer arrive. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve));
+
+  it("reads where the user has granted the site clipboard-read, and asks only the permission's state", async () => {
+    const granted = permissions({ state: "granted" });
+    const gate = clipboardReadGate(granted);
+    expect(gate.mayRead()).toBe(false);
+    await settled();
+    expect(gate.mayRead()).toBe(true);
+    expect(granted.asked).toEqual([{ name: "clipboard-read" }]);
+  });
+
+  it("does not read where reading would ask for a standing permission, or where it is denied", async () => {
+    const prompt = clipboardReadGate(permissions({ state: "prompt" }));
+    const denied = clipboardReadGate(permissions({ state: "denied" }));
+    await settled();
+    expect(prompt.mayRead()).toBe(false);
+    expect(denied.mayRead()).toBe(false);
+  });
+
+  it("follows the permission's state as the browser updates it", async () => {
+    const changing = permissions({ state: "prompt" });
+    const gate = clipboardReadGate(changing);
+    await settled();
+    expect(gate.mayRead()).toBe(false);
+    (changing.status as { state: PermissionState }).state = "granted";
+    expect(gate.mayRead()).toBe(true);
+    (changing.status as { state: PermissionState }).state = "denied";
+    expect(gate.mayRead()).toBe(false);
+  });
+
+  it("reads where the browser has no clipboard-read permission, and so confirms each read itself (Firefox, WebKit)", async () => {
+    const unknownName = new TypeError("'clipboard-read' is not a valid value for enumeration PermissionName.");
+    const refused = clipboardReadGate(permissions({ error: unknownName }));
+    const thrown = clipboardReadGate(permissions({ throws: unknownName }));
+    await settled();
+    expect(refused.mayRead()).toBe(true);
+    expect(thrown.mayRead()).toBe(true);
+    // Without a Permissions API at all, there is no permission to ask for either.
+    expect(clipboardReadGate(undefined).mayRead()).toBe(true);
+  });
+
+  it("does not read after any other failure of the query", async () => {
+    const gate = clipboardReadGate(permissions({ error: new DOMException("Not fully active", "InvalidStateError") }));
+    await settled();
+    expect(gate.mayRead()).toBe(false);
   });
 });

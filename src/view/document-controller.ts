@@ -33,7 +33,13 @@ import type {
 import { BLU_PER_DIP, PROTOCOL_VERSION } from "../engine/protocol.ts";
 import { startEngineWorker } from "../engine/start.ts";
 import type { InputBridge, InputSink } from "../input/bridge.ts";
-import { readClipboard, sharedFormats, shellClipboardFormats, writeClipboard } from "../input/clipboard.ts";
+import {
+  clipboardReadGate,
+  readClipboard,
+  sharedFormats,
+  shellClipboardFormats,
+  writeClipboard,
+} from "../input/clipboard.ts";
 import { createInputBridge } from "../input/create-bridge.ts";
 import type { EditMessage } from "../input/edits.ts";
 import {
@@ -167,6 +173,8 @@ export class DocumentController {
   #clipboardFormats: readonly string[] = [];
   /** Keeps input in the order it happened while a paste's bytes are read (src/input/queue.ts). */
   readonly #queue = new InputQueue();
+  /** Whether the Edit group's Paste may read the clipboard without asking for a standing permission (src/input/clipboard.ts). */
+  readonly #clipboardRead = clipboardReadGate(navigator.permissions);
   #status: DocumentStatus;
   #probes: Probe[] = [];
   /** A mouse pointerdown waits for its mousedown, which carries the click count. */
@@ -329,13 +337,19 @@ export class DocumentController {
   /**
    * Carries out a clipboard command of the Edit group (spec §14.3, §14.5) as the copy, cut and paste events do. Copy and cut write the
    * engine's items with navigator.clipboard.write during the press's user activation. Paste has no paste event to read from, so it reads the
-   * clipboard with navigator.clipboard.read(), which the browser may refuse or first ask the user about; then the status line points to
-   * the keyboard, whose paste needs no permission. Keyboard focus goes back to the document, as after a command of Word's ribbon.
+   * clipboard with navigator.clipboard.read(), but only where that asks the browser for no standing permission (clipboardReadGate); where
+   * it would, or where the browser refuses, the status line points to the keyboard, whose paste needs no permission. Keyboard focus goes
+   * back to the document, as after a command of Word's ribbon.
    */
   clipboardCommand(action: ShellAction): void {
     const formats = this.#clipboardFormats;
     if (this.#client === undefined || this.#docId === null || formats.length === 0) return;
-    if (action === "paste") {
+    if (action === "paste" && !this.#clipboardRead.mayRead()) {
+      this.#setStatus({
+        message:
+          "Paste with the keyboard shortcut. In this browser, the Paste button would need lasting permission to read the clipboard, which the app does not ask for.",
+      });
+    } else if (action === "paste") {
       // The bytes join the input in order when they arrive: the queue does not wait for an answer the user may take long to give.
       readClipboard(navigator.clipboard, formats).then(
         (items) => {

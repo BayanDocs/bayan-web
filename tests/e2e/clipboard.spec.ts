@@ -12,9 +12,32 @@ import { bridge, engineText, openAndFocus, recordInput, type SentInput, sentInpu
 // The tests share the browser's clipboard, so they run one after another in each browser.
 test.describe.configure({ mode: "serial" });
 
-/** Grants Chromium the clipboard permissions it asks for; Firefox and WebKit have none to grant. */
-async function allowClipboard(page: Page, browserName: string): Promise<void> {
-  if (browserName === "chromium") await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+/**
+ * Grants Chromium the clipboard permissions it asks for: clipboard-write for copy and cut, and clipboard-read, as a user may have granted
+ * it to the site, unless `read` is false; Firefox and WebKit have none to grant.
+ */
+async function allowClipboard(page: Page, browserName: string, read = true): Promise<void> {
+  if (browserName === "chromium") {
+    await page.context().grantPermissions(read ? ["clipboard-read", "clipboard-write"] : ["clipboard-write"]);
+  }
+}
+
+/** Counts the page's calls of navigator.clipboard.read(). */
+async function recordClipboardReads(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const counter = { reads: 0 };
+    Object.assign(globalThis, { __clipboardReads: counter });
+    const read = Clipboard.prototype.read;
+    Clipboard.prototype.read = function (this: Clipboard) {
+      counter.reads += 1;
+      return Reflect.apply(read, this, []) as Promise<ClipboardItems>;
+    };
+  });
+}
+
+/** How often the page called navigator.clipboard.read() (recordClipboardReads). */
+function clipboardReads(page: Page): Promise<number> {
+  return page.evaluate(() => (globalThis as unknown as { __clipboardReads: { reads: number } }).__clipboardReads.reads);
 }
 
 /** The text's UTF-8 bytes, as the shell sends them (§14.5). */
@@ -217,6 +240,56 @@ test("an image on the clipboard reaches an engine that reads images as the bytes
   ]);
 });
 
+for (const state of ["prompt", "denied"] as const) {
+  test(`the Edit group's Paste asks for no standing permission: with clipboard-read "${state}", Chromium's Paste reads nothing and points to the keyboard`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== "chromium", "only Chromium gates navigator.clipboard.read() by a standing permission");
+    const problems = await collectProblems(page);
+    // "prompt": nothing granted, as in a new user's browser; Chromium then refuses copy's write here too, so this test copies nothing.
+    // "denied": Playwright's grant of clipboard-write alone denies clipboard-read, and the keyboard pastes what Copy wrote.
+    if (state === "denied") await allowClipboard(page, browserName, false);
+    await recordInput(page);
+    await recordClipboardWrites(page);
+    await recordClipboardReads(page);
+    await openAndFocus(page);
+    const edit = page.getByRole("toolbar", { name: "Document tools" }).getByRole("group", { name: "Edit" });
+    await selectEll(page);
+    const from = (await sentInput(page)).length;
+    if (state === "denied") {
+      await edit.getByRole("button", { name: "Copy" }).click();
+      await expect.poll(() => clipboardWrites(page)).toEqual(["written"]);
+    }
+    await page.keyboard.press("End");
+    await edit.getByRole("button", { name: "Paste" }).click();
+    await expect(page.locator(".document-status")).toHaveText(
+      "Paste with the keyboard shortcut. In this browser, the Paste button would need lasting permission to read the clipboard, which the app does not ask for.",
+    );
+    await expect(bridge(page)).toBeFocused();
+    // The app never called read(), which with "prompt" would have asked the user for the permission, and the permission is as it was.
+    expect(await clipboardReads(page)).toBe(0);
+    expect(
+      await page.evaluate(
+        async () => (await navigator.permissions.query({ name: "clipboard-read" as PermissionName })).state,
+      ),
+    ).toBe(state);
+    if (state === "denied") {
+      // The keyboard's paste reads the paste event, which needs no permission.
+      await page.keyboard.press("ControlOrMeta+V");
+      await expect.poll(() => engineText(page)).toBe("helloell");
+      expect(await clipboardMessages(page, from)).toEqual([
+        { type: "clipboard.copy", cut: false },
+        { type: "input.paste", items: [{ mime: "text/plain", bytes: utf8("ell") }] },
+      ]);
+    } else {
+      expect(await clipboardMessages(page, from)).toEqual([]);
+      expect(await engineText(page)).toBe("hello");
+    }
+    expect(await problems()).toEqual([]);
+  });
+}
+
 test("the Edit group's Cut, Copy and Paste do what the keys do, with the manifest's labels, and give keyboard focus back to the document", async ({
   page,
   browserName,
@@ -235,9 +308,10 @@ test("the Edit group's Cut, Copy and Paste do what the keys do, with the manifes
   await expect(bridge(page)).toBeFocused();
   await expect.poll(() => clipboardWrites(page)).toEqual(["written"]);
   await page.keyboard.press("End");
-  // Paste has no paste event to read: it asks the browser with navigator.clipboard.read(). Chromium (with the permission) and Firefox
-  // (for what the page itself copied) give the clipboard; Playwright's WebKit refuses, as Safari does unless the user confirms, and the
-  // status line points to the keyboard, whose paste needs no permission.
+  // Paste has no paste event to read: it asks the browser with navigator.clipboard.read(), where that asks for no standing permission.
+  // Chromium, whose clipboard-read permission the user has granted the site here, and Firefox (for what the page itself copied) give the
+  // clipboard; Playwright's WebKit refuses, as Safari does unless the user confirms, and the status line points to the keyboard, whose
+  // paste needs no permission. The next test covers Chromium without the permission.
   await edit.getByRole("button", { name: "Paste" }).click();
   await expect(bridge(page)).toBeFocused();
   if (browserName === "webkit") {
