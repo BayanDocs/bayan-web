@@ -144,9 +144,11 @@ test("the UI manifest's shortcuts go to the engine; clipboard shortcuts and Tab 
   const apple = await onMac(page);
   const primary = apple ? "Meta" : "Control";
   await page.keyboard.press(`${primary}+b`);
-  await page.keyboard.press(`${primary}+c`);
-  // Mod+C never reaches the engine as a key: it stays with the browser, whose copy action the shell carries out by asking the engine for
-  // the selection (clipboard.copy, spec §14.5).
+  // The browser's own copy shortcut, Command+C on a Mac and Ctrl+C elsewhere (Playwright's ControlOrMeta goes by the machine), which is
+  // not always the app's Mod+C: Chromium tells the page the Windows of Playwright's "Desktop Chrome" user agent, also on a Mac, where its
+  // Ctrl+C copies nothing. It never reaches the engine as a key: it stays with the browser, whose copy action the shell carries out by
+  // asking the engine for the selection (clipboard.copy, spec §14.5).
+  await page.keyboard.press("ControlOrMeta+c");
   await expect
     .poll(() => sentInput(page))
     .toEqual([
