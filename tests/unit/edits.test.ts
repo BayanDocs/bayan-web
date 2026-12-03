@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { editMessage, isSelection, textWithoutSelection } from "../../src/input/edits.ts";
 
 // The messages the input bridges send for a platform's edit of the mirrored text (src/input/edits.ts, engine protocol §14.4). The shell
-// cases of text-input.json run against editMessage in conformance.test.ts; these tests cover the rule that goes beyond them: an edit of
-// exactly the engine's selection goes without a range.
+// cases of text-input.json run against editMessage in conformance.test.ts; these tests cover the rule that goes beyond them: text that
+// replaces exactly the engine's selection goes without a range, and a deletion always goes with its range.
 
 const caret = (offset: number) => ({ anchor: offset, focus: offset });
 
@@ -21,10 +21,16 @@ describe("edits of the mirrored text", () => {
       type: "input.text",
       payload: { text: "😀" },
     });
-    // Deleting the selection is replacing it with nothing.
+  });
+
+  it("send a deletion with its range, also one of exactly the engine's selection, which empty text without a range would not delete", () => {
     expect(editMessage(5, { anchor: 1, focus: 4 }, { kind: "delete", start: 1, end: 4 })).toEqual({
       type: "input.text",
-      payload: { text: "" },
+      payload: { text: "", replace: { node: 5, start: 1, end: 4 } },
+    });
+    expect(editMessage(5, { anchor: 4, focus: 1 }, { kind: "replace", start: 1, end: 4, text: "" })).toEqual({
+      type: "input.text",
+      payload: { text: "", replace: { node: 5, start: 1, end: 4 } },
     });
   });
 

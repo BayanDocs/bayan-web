@@ -4,11 +4,12 @@
 // the engine last sent it, so the browser's offsets pass on unchanged. Pure functions without browser APIs, so that the unit tests run
 // the shell cases of the conformance vectors in text-input.json (§15) against them (tests/unit/conformance.test.ts).
 //
-// One rule goes beyond the vectors. An edit of exactly the selection that the engine has, as the bridge knows it, is sent without
-// `replace`: input.text then replaces the engine's selection, or inserts at its caret when nothing is selected (§14.4), which is the same
-// change. That is how typing reaches the engine. A browser reports typed text against the text it shows, and while the engine's answer to
-// one key is on its way, the next key's range would be counted in text that does not yet hold the first; without a range, the engine
-// inserts each at its own caret, in order. A range that differs from the engine's selection, which input methods, autocorrection and
+// One rule goes beyond the vectors. Text that replaces exactly the selection that the engine has, as the bridge knows it, is sent without
+// `replace`: input.text then replaces the engine's selection, or inserts at its caret when nothing is selected (§14.4). That is how typing
+// reaches the engine. A browser reports typed text against the text it shows, and while the engine's answer to one key is on its way, the
+// next key's range would be counted in text that does not yet hold the first; without a range, the engine inserts each at its own caret,
+// in order. A deletion always carries its range, also one of exactly the engine's selection, because input.text without a range changes
+// nothing when its text is empty (§14.4). A range that differs from the engine's selection, which input methods, autocorrection and
 // assistive technologies give, goes with `replace`, so it changes exactly that range.
 
 import type { InputSelect, InputText, TextRange } from "../engine/protocol.ts";
@@ -69,8 +70,9 @@ export function editMessage(
   edit: PlatformEdit,
   keepRange = false,
 ): EditMessage {
+  // Only typing goes without a range: empty text without one would change nothing.
   const text = (range: TextRange, value: string): EditMessage =>
-    !keepRange && isSelection(range, selection)
+    !keepRange && value !== "" && isSelection(range, selection)
       ? { type: "input.text", payload: { text: value } }
       : { type: "input.text", payload: { text: value, replace: { node, start: range.start, end: range.end } } };
   const select = (anchor: number, focus: number): EditMessage => ({

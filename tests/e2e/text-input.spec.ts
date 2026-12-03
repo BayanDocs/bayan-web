@@ -171,6 +171,44 @@ test("a replacement through EditContext's update range reaches the engine as one
   expect(await problems()).toEqual([]);
 });
 
+test("a deletion of exactly the engine's selection through EditContext reaches the engine with its range and deletes the text (Chromium editing command)", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "only Chromium has EditContext, and a DevTools protocol that sends editing commands",
+  );
+  const problems = await collectProblems(page);
+  await recordInput(page);
+  await openAndFocus(page);
+  await expect(page.locator(".document-view")).toHaveAttribute("data-input-bridge", "edit-context");
+  await typeText(page, "hello");
+  // "ell", selected with the keys the engine handles (Shift and the arrows extend its selection, CORE-014), which the bridge then shows.
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  for (let step = 0; step < 3; step += 1) await page.keyboard.press("Shift+ArrowRight");
+  await expectSelection(page, { anchor: 1, focus: 4 });
+  const before = (await sentInput(page)).length;
+  // A key that carries the platform's deleteBackward editing command, as Ctrl+H does on macOS, and that no entry of the manifest takes:
+  // the browser applies the command to the EditContext, which reports the deletion of exactly the selection. Empty text without a range
+  // would change nothing (§14.4), so the deletion goes with its range.
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    key: "F24",
+    code: "F24",
+    windowsVirtualKeyCode: 135,
+    commands: ["deleteBackward"],
+  });
+  await session.send("Input.dispatchKeyEvent", { type: "keyUp", key: "F24", code: "F24", windowsVirtualKeyCode: 135 });
+  await expect.poll(() => engineText(page)).toBe("ho");
+  expect((await sentInput(page)).slice(before)).toEqual([
+    { type: "input.text", text: "", replace: { node: editableNode, start: 1, end: 4 } },
+  ]);
+  expect(await problems()).toEqual([]);
+});
+
 test("an input method's reconversion through EditContext composes in place of its range (Chromium input-method emulation)", async ({
   page,
   browserName,
