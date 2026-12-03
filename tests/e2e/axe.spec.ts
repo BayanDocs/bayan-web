@@ -190,6 +190,26 @@ for (const theme of ["light", "dark"] as const) {
       expect(await problems()).toEqual([]);
     });
 
+    test("text selected in the document, with the Edit group's Cut, Copy and Paste, and after Copy", async ({
+      page,
+    }) => {
+      const problems = await collectProblems(page);
+      await page.goto("/");
+      await waitForDocument(page);
+      await typeInTheDocument(page);
+      // The engine extends its selection with Shift and the arrows (CORE-014): "rd" is selected, and the caret hidden.
+      await page.keyboard.press("Shift+ArrowLeft");
+      await page.keyboard.press("Shift+ArrowLeft");
+      const edit = page.getByRole("group", { name: "Edit" });
+      await expect(edit.getByRole("button")).toHaveText(["Cut", "Copy", "Paste"]);
+      await expectNoViolations(page, "text selected in the editable line, with the Edit group", { mirror: true });
+      // Copy gives keyboard focus back to the document (and writes nothing where the browser does not let it, which axe does not see).
+      await edit.getByRole("button", { name: "Copy" }).click();
+      await expect(page.getByRole("textbox", { name: "Editable line" })).toBeFocused();
+      await expectNoViolations(page, "after the Edit group's Copy", { mirror: true });
+      expect(await problems()).toEqual([]);
+    });
+
     test("the accessibility mirror at its depth limit, 64 levels deep", async ({ page }) => {
       const problems = await collectProblems(page);
       await keepWorker(page);

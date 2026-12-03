@@ -70,6 +70,89 @@ describe("accessibility trees", () => {
     ).toBeNull();
   });
 
+  it("accept language, direction, runs and line starts on nodes (§14.7 item 2), and refuse them malformed", () => {
+    // The mock document's Arabic paragraph, with its English run, and a text with a character outside the Basic Multilingual Plane.
+    const arabic = "هذه عبارة Hello, world بالإنجليزية";
+    const accepted: Record<string, unknown>[] = [
+      {
+        text: arabic,
+        lang: "ar",
+        dir: "rtl",
+        runs: [{ start: 10, end: 22, lang: "en", dir: "ltr" }],
+        line_starts: [0, 23],
+      },
+      { text: "a😀b", line_starts: [0, 3], runs: [{ start: 1, end: 3, dir: "rtl" }] },
+      { lang: "zh-Hant-TW", dir: "ltr", line_starts: [0] },
+      { text: "", line_starts: [0], runs: [] },
+      { text: "ab", lang: null, dir: null, runs: null, line_starts: null },
+      {
+        text: "ab",
+        lang: "x-private-use",
+        runs: [
+          { start: 0, end: 1, lang: "en-GB" },
+          { start: 1, end: 2, lang: "fr" },
+        ],
+      },
+    ];
+    for (const fields of accepted) {
+      expect(
+        checkTree({ ...node(1, { role: "document" }), children: [node(2, fields)] }, 1),
+        JSON.stringify(fields),
+      ).not.toBeNull();
+    }
+    const refused: Record<string, unknown>[] = [
+      { lang: "" },
+      { lang: "en_US" },
+      { lang: "en US" },
+      { lang: "-en" },
+      { lang: "en-" },
+      { lang: "abcdefghi" },
+      { lang: 1 },
+      { dir: "auto" },
+      { dir: "RTL" },
+      // Line starts begin with 0, increase, lie within the text and never inside a surrogate pair.
+      { text: "abc", line_starts: [] },
+      { text: "abc", line_starts: [1] },
+      { text: "abc", line_starts: [0, 2, 2] },
+      { text: "abc", line_starts: [0, 2, 1] },
+      { text: "abc", line_starts: [0, 4] },
+      { text: "a😀b", line_starts: [0, 2] },
+      { text: "abc", line_starts: [0, 1.5] },
+      { text: "abc", line_starts: "0" },
+      // Runs are in order, do not overlap, are not empty, end between characters and carry a language or a direction.
+      {
+        text: "abcd",
+        runs: [
+          { start: 2, end: 3, lang: "en" },
+          { start: 0, end: 1, lang: "en" },
+        ],
+      },
+      {
+        text: "abcd",
+        runs: [
+          { start: 0, end: 2, lang: "en" },
+          { start: 1, end: 3, lang: "fr" },
+        ],
+      },
+      { text: "abcd", runs: [{ start: 1, end: 1, lang: "en" }] },
+      { text: "abcd", runs: [{ start: 2, end: 1, lang: "en" }] },
+      { text: "abcd", runs: [{ start: 0, end: 5, lang: "en" }] },
+      { text: "a😀b", runs: [{ start: 0, end: 2, lang: "en" }] },
+      { text: "a😀b", runs: [{ start: 2, end: 4, lang: "en" }] },
+      { text: "abcd", runs: [{ start: 0, end: 1 }] },
+      { text: "abcd", runs: [{ start: 0, end: 1, lang: "en_US" }] },
+      { text: "abcd", runs: [{ start: 0, end: 1, dir: "up" }] },
+      { text: "abcd", runs: [{ start: "0", end: 1, lang: "en" }] },
+      { text: "abcd", runs: {} },
+    ];
+    for (const fields of refused) {
+      expect(
+        checkTree({ ...node(1, { role: "document" }), children: [node(2, fields)] }, 1),
+        JSON.stringify(fields),
+      ).toBeNull();
+    }
+  });
+
   it("refuse an identifier that appears twice, which would put one node in two places", () => {
     expect(checkTree({ ...node(1), children: [node(2), node(2)] }, 1)).toBeNull();
     expect(checkTree({ ...node(1), children: [node(1)] }, 1)).toBeNull();

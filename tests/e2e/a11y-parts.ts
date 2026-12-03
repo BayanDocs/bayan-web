@@ -25,13 +25,18 @@ export interface PartsOptions {
   readonly withoutText?: boolean;
   /** Answers every part with an error, as an engine that refuses to load them. */
   readonly refuse?: boolean;
+  /**
+   * How many of the mock document's own children the reply for the whole document holds, all of them when left out; with fewer, the rest
+   * arrive in parts, the editable line among them if it is not held (WEB-004's follow-up 8, WEB-005).
+   */
+  readonly holdOwn?: number;
 }
 
 /** The identifier of the added paragraph i, far from the mock document's own. */
 export const partId = (index: number) => 9_000_000 + index;
 
 export async function standInForParts(page: Page, options: PartsOptions): Promise<void> {
-  await page.addInitScript(({ extra, perMessage, firstMessage, withoutStart, withoutText, refuse }) => {
+  await page.addInitScript(({ extra, perMessage, firstMessage, withoutStart, withoutText, refuse, holdOwn }) => {
     const scope = globalThis as unknown as Record<string, unknown>;
     let engineWorker: Worker | undefined;
     let wholeDocument: number | undefined;
@@ -87,7 +92,7 @@ export async function standInForParts(page: Page, options: PartsOptions): Promis
           all = [...own, ...added];
           const { children: _, ...fields } = payload.root;
           root = fields;
-          const held = own.length + (firstMessage ?? perMessage);
+          const held = holdOwn ?? own.length + (firstMessage ?? perMessage);
           deliver({
             ...reply,
             payload: {

@@ -84,9 +84,45 @@ export function isErrorInfo(value: unknown): value is ErrorInfo {
   );
 }
 
-/** The accessibility caret (§6.6): a node and an offset into its text, or null. */
+/** A text position (§14.4): a node and an offset into its text, as the accessibility caret is (§6.6). */
+export function isTextPosition(value: unknown): value is { node: number; offset: number } {
+  return isPlainObject(value) && isId(value["node"]) && isIndex(value["offset"]);
+}
+
+/** The accessibility caret (§6.6): a text position, or null. */
 export function isA11yCaret(value: unknown): boolean {
-  return value === null || (isPlainObject(value) && isId(value["node"]) && isIndex(value["offset"]));
+  return value === null || isTextPosition(value);
+}
+
+/**
+ * The selection of query.a11y's reply and of a11y.update (§14.7 item 2): ranges with an anchor and a focus, or absent, as from an engine
+ * of v1 before CORE-014, which means that nothing is selected. Whether its offsets lie within their nodes' text is checked where the text
+ * is known (src/a11y/mirror.ts).
+ */
+export function isA11ySelection(value: unknown): boolean {
+  return (
+    isAbsent(value) ||
+    isArrayOf(
+      value,
+      (range) => isPlainObject(range) && isTextPosition(range["anchor"]) && isTextPosition(range["focus"]),
+    )
+  );
+}
+
+/** What query.hit found at a point (§14.4): a node, the caret position nearest to the point and the character under it, or null. */
+function isHit(value: unknown): boolean {
+  return (
+    value === null ||
+    (isPlainObject(value) &&
+      isId(value["node"]) &&
+      isIndex(value["caret"]) &&
+      (value["character"] === null || isIndex(value["character"])))
+  );
+}
+
+/** One format of the clipboard's content (§14.5): a MIME type and its bytes, which the worker host transfers as an ArrayBuffer. */
+function isClipboardItem(value: unknown): boolean {
+  return isPlainObject(value) && isString(value["mime"]) && value["blob"] instanceof ArrayBuffer;
 }
 
 /** A key named by `key` or by `code`, exactly one of them (§14.3). */
@@ -145,11 +181,13 @@ export function checkReply(
 ): boolean {
   switch (type) {
     case "hello":
+      // clipboard_formats is absent from an engine of v1 before CORE-014, which reads and writes no clipboard formats (§14.7).
       return (
         isIndex(payload["protocol_version"]) &&
         isEngineVersion(payload["engine_version"]) &&
         isIndex(payload["layout_epoch"]) &&
-        isArrayOf(payload["features"], isString)
+        isArrayOf(payload["features"], isString) &&
+        (isAbsent(payload["clipboard_formats"]) || isArrayOf(payload["clipboard_formats"], isString))
       );
     case "ui.manifest":
       return (
@@ -181,7 +219,16 @@ export function checkReply(
       );
     case "query.a11y":
       // The tree itself is checked where its level in the document is known (src/a11y/tree.ts).
-      return isId(payload["doc_id"]) && isPlainObject(payload["root"]) && isA11yCaret(payload["caret"]);
+      return (
+        isId(payload["doc_id"]) &&
+        isPlainObject(payload["root"]) &&
+        isA11yCaret(payload["caret"]) &&
+        isA11ySelection(payload["selection"])
+      );
+    case "query.hit":
+      return isHit(payload["hit"]);
+    case "clipboard.copy":
+      return isArrayOf(payload["items"], isClipboardItem);
     case "diag.record.stop":
       return (
         payload["blob"] instanceof ArrayBuffer &&
@@ -201,6 +248,8 @@ export function checkReply(
     case "input.key":
     case "input.text":
     case "input.composition":
+    case "input.select":
+    case "input.paste":
     case "diag.record.start":
     case "diag.panic":
       // Empty replies: whatever fields a later version adds are left alone.
@@ -267,7 +316,12 @@ export function checkEvent(type: string, payload: Record<string, unknown>): bool
         Array.isArray(payload["highlights"])
       );
     case "a11y.update":
-      return isId(payload["doc_id"]) && isArrayOf(payload["changes"], isA11yChange) && isA11yCaret(payload["caret"]);
+      return (
+        isId(payload["doc_id"]) &&
+        isArrayOf(payload["changes"], isA11yChange) &&
+        isA11yCaret(payload["caret"]) &&
+        isA11ySelection(payload["selection"])
+      );
     case "engine.error":
       return (
         isString(payload["code"]) &&

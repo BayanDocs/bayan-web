@@ -37,3 +37,6 @@ export const MAX_INDEX = 2 ** 32 - 1;
 
 /** The longest engine version, in ASCII characters (spec §14.1 item 6). */
 export const MAX_ENGINE_VERSION_LENGTH = 64;
+
+/** The largest blob, in bytes (spec §13): a clipboard format larger than this is left out of input.paste (§14.5). */
+export const MAX_BLOB_BYTES = 64 * 1024 * 1024;

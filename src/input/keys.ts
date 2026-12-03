@@ -40,6 +40,32 @@ export const noKeys: KeyData = { bindings: [], document: [], reserved: [], label
 /** The shell actions this shell carries out (§14.3, §14.5): through the browser's clipboard. */
 export const knownShellActions: ReadonlySet<string> = new Set(["copy", "cut", "paste"]);
 
+/** A shell action this shell knows. */
+export type ShellAction = "copy" | "cut" | "paste";
+
+/** A command of the manifest that the shell carries out itself (§14.3): what the interface's Edit group offers (WEB-005). */
+export interface ShellCommand {
+  readonly id: string;
+  /** The command's name, as the engine formats the interface's strings (ADR-0021 decision 1). */
+  readonly label: string;
+  readonly action: ShellAction;
+}
+
+/**
+ * The commands of a manifest with a shell_action this shell knows, in the manifest's order. A command whose shell_action it does not know
+ * is neither offered nor sent (§14.3).
+ */
+export function shellCommandsOf(manifest: Pick<UiManifest, "commands">): ShellCommand[] {
+  const commands: ShellCommand[] = [];
+  for (const command of manifest.commands) {
+    const action = command.shell_action;
+    if (typeof action === "string" && knownShellActions.has(action)) {
+      commands.push({ id: command.id, label: command.label, action: action as ShellAction });
+    }
+  }
+  return commands;
+}
+
 /** A manifest entry as the reply carries it (src/engine/checks.ts checked it): exactly one of key and code, modifiers as given. */
 function entryOf(entry: {
   key?: string | null;

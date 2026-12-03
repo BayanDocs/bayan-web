@@ -1,6 +1,16 @@
 import { expect, type Page, test } from "@playwright/test";
 import { collectProblems } from "./collect-problems.ts";
 import { mockColours, pageBox, waitForDocument, waitForTiles } from "./document.ts";
+import {
+  bridge,
+  bridgeCaret,
+  engineText,
+  openAndFocus,
+  recordInput,
+  type SentInput,
+  sentInput,
+  withoutEditContext,
+} from "./input-recording.ts";
 
 // WEB-002 AC-2 and the input bridge: typing, keys, shortcuts and the clipboard reach the engine through both bridge implementations,
 // and Japanese, Chinese and Korean composition reaches it through EditContext and through the hidden element.
@@ -8,75 +18,6 @@ import { mockColours, pageBox, waitForDocument, waitForTiles } from "./document.
 // Evidence of three kinds: the input messages the app sent to the worker (recorded by wrapping Worker.prototype.postMessage before the
 // app starts), the engine's answer (the editable text it sends back, which the bridge's element shows), and the engine's pixels (the
 // mock document draws composition text as blue boxes and committed text as dark boxes in its editable line).
-
-interface SentInput {
-  type: string;
-  phase?: string;
-  text?: string;
-  key?: string;
-  ctrl?: boolean;
-  meta?: boolean;
-}
-
-/** Records the input messages the app sends to the engine's worker. */
-async function recordInput(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const sent: SentInput[] = [];
-    const post = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (this: Worker, message: unknown, transfer?: Transferable[]) {
-      const envelope = message as { type?: unknown; payload?: Record<string, unknown> };
-      if (
-        typeof envelope.type === "string" &&
-        envelope.type.startsWith("input.") &&
-        envelope.type !== "input.pointer"
-      ) {
-        const payload = envelope.payload ?? {};
-        const modifiers = payload["modifiers"] as { ctrl?: boolean; meta?: boolean } | undefined;
-        sent.push({
-          type: envelope.type,
-          ...(typeof payload["phase"] === "string" ? { phase: payload["phase"] } : {}),
-          ...(typeof payload["text"] === "string" ? { text: payload["text"] } : {}),
-          ...(typeof payload["key"] === "string" ? { key: payload["key"] } : {}),
-          ...(modifiers?.ctrl ? { ctrl: true } : {}),
-          ...(modifiers?.meta ? { meta: true } : {}),
-        });
-      }
-      return Reflect.apply(post, this, [message, transfer]);
-    } as typeof Worker.prototype.postMessage;
-    Object.assign(globalThis, { __sentInput: sent });
-  });
-}
-
-async function sentInput(page: Page): Promise<SentInput[]> {
-  return page.evaluate(() => (globalThis as unknown as { __sentInput: SentInput[] }).__sentInput.slice());
-}
-
-const bridge = (page: Page) => page.locator(".input-bridge");
-
-/** The engine's editable text as the input bridge shows it (the text area's value, or the EditContext element's text). */
-async function engineText(page: Page): Promise<string> {
-  return bridge(page).evaluate((element) =>
-    element instanceof HTMLTextAreaElement ? element.value : (element.textContent ?? ""),
-  );
-}
-
-/** The caret as the bridge holds it, for screen readers: the text area's selection, or the DOM selection in the EditContext element. */
-async function bridgeCaret(page: Page): Promise<number | null> {
-  return bridge(page).evaluate((element) => {
-    if (element instanceof HTMLTextAreaElement) return element.selectionStart;
-    const selection = document.getSelection();
-    return selection !== null && element.contains(selection.anchorNode) ? selection.anchorOffset : null;
-  });
-}
-
-/** Opens the app, waits for the document, and gives the document keyboard focus by clicking its first page. */
-async function openAndFocus(page: Page): Promise<void> {
-  await page.goto("/");
-  await waitForDocument(page);
-  const first = await pageBox(page, 0);
-  await page.getByTestId("document-scroller").click({ position: { x: first.x + first.width / 2, y: first.y + 60 } });
-  await expect(bridge(page)).toBeFocused();
-}
 
 /**
  * How many device pixels of a colour the middle row of the mock document's editable line has on the tile canvas. The line is found by
@@ -203,10 +144,17 @@ test("the UI manifest's shortcuts go to the engine; clipboard shortcuts and Tab 
   const apple = await onMac(page);
   const primary = apple ? "Meta" : "Control";
   await page.keyboard.press(`${primary}+b`);
-  await page.keyboard.press(`${primary}+c`);
+  // The browser's own copy shortcut, Command+C on a Mac and Ctrl+C elsewhere (Playwright's ControlOrMeta goes by the machine), which is
+  // not always the app's Mod+C: Chromium tells the page the Windows of Playwright's "Desktop Chrome" user agent, also on a Mac, where its
+  // Ctrl+C copies nothing. It never reaches the engine as a key: it stays with the browser, whose copy action the shell carries out by
+  // asking the engine for the selection (clipboard.copy, spec §14.5).
+  await page.keyboard.press("ControlOrMeta+c");
   await expect
     .poll(() => sentInput(page))
-    .toEqual([{ type: "input.key", key: "b", ...(apple ? { meta: true } : { ctrl: true }) }]);
+    .toEqual([
+      { type: "input.key", key: "b", ...(apple ? { meta: true } : { ctrl: true }) },
+      { type: "clipboard.copy", cut: false },
+    ]);
   // Shift+Tab moves keyboard focus out of the editable text, to the scrollable pages around it: no keyboard trap (WCAG 2.1.2). WebKit,
   // like Safari, moves focus with Option (Alt) unless Full Keyboard Access is on.
   await page.keyboard.press(browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab");
@@ -239,20 +187,24 @@ test("a double click reaches the engine as two presses, the second with a click 
     .toEqual(["down 1 mouse", "up 1 mouse", "down 2 mouse", "up 2 mouse"]);
 });
 
-test("pasting sends the clipboard's plain text to the engine", async ({ page }) => {
+test("pasting sends the clipboard's bytes in the formats both sides list: plain text as UTF-8, and no HTML for an engine that reads none", async ({
+  page,
+}) => {
   await recordInput(page);
   await openAndFocus(page);
   await bridge(page).evaluate((element) => {
     const data = new DataTransfer();
-    data.setData("text/plain", "pasted");
+    data.setData("text/plain", "pasted é😀");
     data.setData("text/html", "<b>never decoded by the shell</b>");
     // Firefox drops clipboardData from a ClipboardEvent a page creates, so the data is attached to the event directly.
     const event = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(event, "clipboardData", { value: data });
     element.dispatchEvent(event);
   });
-  await expect.poll(() => engineText(page)).toBe("pasted");
-  expect(await sentInput(page)).toEqual([{ type: "input.text", text: "pasted" }]);
+  await expect.poll(() => engineText(page)).toBe("pasted é😀");
+  // input.paste, not input.text (engine protocol §14.5), with the text's UTF-8 bytes; the pinned engine reads only text/plain.
+  const utf8 = Array.from(new TextEncoder().encode("pasted é😀"));
+  expect(await sentInput(page)).toEqual([{ type: "input.paste", items: [{ mime: "text/plain", bytes: utf8 }] }]);
 });
 
 /** Japanese (romaji to kana, then conversion), Chinese (pinyin) and Korean (two-set hangul) compositions, as input methods send them. */
@@ -333,7 +285,7 @@ for (const bridgeKind of ["edit-context", "hidden-element"] as const) {
     test.skip(browserName !== "chromium", "only Chromium's DevTools protocol can emulate an input method");
     if (bridgeKind === "hidden-element") {
       // Without EditContext, the app chooses the bridge that Firefox and Safari use.
-      await page.addInitScript(() => Reflect.deleteProperty(globalThis, "EditContext"));
+      await withoutEditContext(page);
     }
     await recordInput(page);
     await openAndFocus(page);
