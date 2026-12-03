@@ -48,6 +48,7 @@ export const conformanceFileNames = [
   "conformance/tile-grid.json",
   "conformance/a11y-limits.json",
   "conformance/keys.json",
+  "conformance/text-input.json",
 ] as const;
 
 /** Reads the commit from bayan-core.pin or engine-package/BUILT-FROM: exactly one line `commit=<40 lowercase hex digits>`. */
