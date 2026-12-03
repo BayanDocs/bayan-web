@@ -95,7 +95,13 @@ const replies: Partial<
   Record<RequestType, { readonly good: Record<string, unknown>; readonly bad: [string, unknown][] }>
 > = {
   hello: {
-    good: { protocol_version: 1, engine_version: "0.1.0", layout_epoch: 0, features: ["a", "b"] },
+    good: {
+      protocol_version: 1,
+      engine_version: "0.1.0",
+      layout_epoch: 0,
+      features: ["a", "b"],
+      clipboard_formats: ["text/plain"],
+    },
     bad: [
       ["protocol_version", -1],
       ["protocol_version", "1"],
@@ -107,6 +113,9 @@ const replies: Partial<
       ["features", [1]],
       ["features", "a"],
       ["features", withHole("a")],
+      ["clipboard_formats", "text/plain"],
+      ["clipboard_formats", [1]],
+      ["clipboard_formats", withHole("text/plain")],
     ],
   },
   "ui.manifest": {
@@ -224,7 +233,12 @@ const replies: Partial<
     ],
   },
   "query.a11y": {
-    good: { doc_id: 1, root: { id: 1, role: "document" }, caret: { node: 2, offset: 0 } },
+    good: {
+      doc_id: 1,
+      root: { id: 1, role: "document" },
+      caret: { node: 2, offset: 0 },
+      selection: [{ anchor: { node: 5, offset: 4 }, focus: { node: 5, offset: 1 } }],
+    },
     bad: [
       ["doc_id", absent],
       ["root", []],
@@ -232,6 +246,36 @@ const replies: Partial<
       ["caret", { node: 0, offset: 0 }],
       ["caret", { node: 2, offset: -1 }],
       ["caret", absent],
+      ["selection", {}],
+      ["selection", [{ anchor: { node: 5, offset: 4 } }]],
+      ["selection", [{ anchor: { node: 5, offset: -1 }, focus: { node: 5, offset: 1 } }]],
+      ["selection", [{ anchor: { node: 0, offset: 4 }, focus: { node: 5, offset: 1 } }]],
+      ["selection", [{ anchor: { node: 5, offset: 4 }, focus: { node: 5, offset: 1.5 } }]],
+      ["selection", withHole()],
+    ],
+  },
+  "query.hit": {
+    good: { hit: { node: 2, caret: 3, character: 2 } },
+    bad: [
+      ["hit", absent],
+      ["hit", []],
+      ["hit", { node: 0, caret: 3, character: 2 }],
+      ["hit", { node: 2, caret: -1, character: 2 }],
+      ["hit", { node: 2, caret: MAX_INDEX + 1, character: 2 }],
+      ["hit", { node: 2, caret: 3 }],
+      ["hit", { node: 2, caret: 3, character: "2" }],
+    ],
+  },
+  "clipboard.copy": {
+    good: { items: [{ mime: "text/plain", blob: new ArrayBuffer(3) }] },
+    bad: [
+      ["items", absent],
+      ["items", {}],
+      ["items", [{ mime: "text/plain", blob: new Uint8Array(3) }]],
+      ["items", [{ mime: "text/plain", blob: 2 }]],
+      ["items", [{ mime: 1, blob: new ArrayBuffer(3) }]],
+      ["items", [{ blob: new ArrayBuffer(3) }]],
+      ["items", withHole()],
     ],
   },
   "diag.record.stop": {
@@ -261,6 +305,8 @@ const emptyReplies: RequestType[] = [
   "input.key",
   "input.text",
   "input.composition",
+  "input.select",
+  "input.paste",
   "diag.record.start",
   "diag.panic",
 ];
@@ -289,6 +335,22 @@ describe("successful replies", () => {
     expect(
       checkReply("diag.replay", { entries: 0, identical: true, first_difference: null, tiles: [] }, isBitmap),
     ).toBe(true);
+  });
+
+  it("takes the fields of CORE-014 as optional, as from an engine of v1 before it, and empty where nothing is there (§14.7)", () => {
+    const welcome = { protocol_version: 1, engine_version: "0.1.0", layout_epoch: 0, features: [] };
+    expect(checkReply("hello", welcome, isBitmap)).toBe(true);
+    expect(checkReply("hello", { ...welcome, clipboard_formats: null }, isBitmap)).toBe(true);
+    expect(checkReply("hello", { ...welcome, clipboard_formats: [] }, isBitmap)).toBe(true);
+    const tree = { doc_id: 1, root: { id: 1, role: "document" }, caret: null };
+    expect(checkReply("query.a11y", { ...tree, selection: [] }, isBitmap)).toBe(true);
+    expect(checkReply("query.a11y", { ...tree, selection: null }, isBitmap)).toBe(true);
+    expect(checkReply("clipboard.copy", { items: [] }, isBitmap)).toBe(true);
+  });
+
+  it("query.hit passes with no hit, off the pages, and with a caret but no character (§14.4)", () => {
+    expect(checkReply("query.hit", { hit: null }, isBitmap)).toBe(true);
+    expect(checkReply("query.hit", { hit: { node: 2, caret: 0, character: null } }, isBitmap)).toBe(true);
   });
 
   it("an empty reply passes whatever it holds", () => {
@@ -360,7 +422,12 @@ const events: Record<string, { readonly good: Record<string, unknown>; readonly 
     ],
   },
   "a11y.update": {
-    good: { doc_id: 1, changes: [{ kind: "replace", node: { id: 3, role: "paragraph" } }], caret: null },
+    good: {
+      doc_id: 1,
+      changes: [{ kind: "replace", node: { id: 3, role: "paragraph" } }],
+      caret: null,
+      selection: [{ anchor: { node: 3, offset: 0 }, focus: { node: 3, offset: 2 } }],
+    },
     bad: [
       ["doc_id", absent],
       // "replace" is v1's only kind of change; another is not an addition v1 allows (§9).
@@ -368,6 +435,9 @@ const events: Record<string, { readonly good: Record<string, unknown>; readonly 
       ["changes", [{ kind: "replace" }]],
       ["changes", withHole()],
       ["caret", { node: 3 }],
+      ["selection", [{ anchor: { node: 3, offset: 0 }, focus: { node: 3 } }]],
+      ["selection", [{ anchor: { node: 3, offset: 0 }, focus: { node: "3", offset: 2 } }]],
+      ["selection", "all"],
     ],
   },
   "engine.error": {

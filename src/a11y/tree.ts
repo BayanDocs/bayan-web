@@ -39,10 +39,72 @@ export interface ChildRun {
 const isOptional = (value: unknown, check: (value: unknown) => boolean): boolean =>
   value === undefined || value === null || check(value);
 
-/** Whether a node's own fields have the types and ranges of §6.6, which the mirror reads. Its children are checked as nodes of their own. */
+/**
+ * A BCP 47 language tag, as far as its form goes (§14.7 item 2): subtags of one to eight letters or digits joined by hyphens, the first of
+ * letters, which is the form of every well-formed tag (RFC 5646). The mirror puts it into `lang` attributes, where a browser takes any
+ * string; the check keeps what is not a tag at all, such as an empty string or "en_US", out of them.
+ */
+export function isLanguageTag(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*$/.test(value);
+}
+
+/** A direction of text (§14.7 item 2). */
+export const isDirection = (value: unknown): value is "ltr" | "rtl" => value === "ltr" || value === "rtl";
+
+/** Whether `offset` lies between characters of `text`: within it, and not between the two halves of a surrogate pair (§7, §14.4). */
+export function isBoundary(text: string, offset: number): boolean {
+  if (!Number.isInteger(offset) || offset < 0 || offset > text.length) return false;
+  if (offset === 0 || offset === text.length) return true;
+  const before = text.charCodeAt(offset - 1);
+  const after = text.charCodeAt(offset);
+  return !(before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff);
+}
+
+/** A node's line starts (§14.7 item 2): offsets into its text that start with 0 and increase, each between characters. */
+function hasLineStarts(value: unknown, text: string): boolean {
+  if (!Array.isArray(value) || value[0] !== 0) return false;
+  let previous = -1;
+  return everyEntry(value, (start) => {
+    if (!isInteger(start, previous + 1, text.length) || !isBoundary(text, start)) return false;
+    previous = start;
+    return true;
+  });
+}
+
+/**
+ * A node's runs (§14.7 item 2): parts of its text in order, without overlapping and none empty, each end between characters, and each
+ * with a language or a direction. Whether they differ from the node's is not checked: a run that repeats them changes nothing.
+ */
+function hasRuns(value: unknown, text: string): boolean {
+  if (!Array.isArray(value)) return false;
+  let previousEnd = 0;
+  return everyEntry(value, (run) => {
+    if (!isPlainObject(run)) return false;
+    const { start, end, lang, dir } = run;
+    if (
+      !isInteger(start, previousEnd, text.length) ||
+      !isInteger(end, start + 1, text.length) ||
+      !isBoundary(text, start) ||
+      !isBoundary(text, end) ||
+      !isOptional(lang, isLanguageTag) ||
+      !isOptional(dir, isDirection) ||
+      ((lang === undefined || lang === null) && (dir === undefined || dir === null))
+    ) {
+      return false;
+    }
+    previousEnd = end;
+    return true;
+  });
+}
+
+/**
+ * Whether a node's own fields have the types and ranges of §6.6 and §14.7 item 2, which the mirror reads. Its children are checked as
+ * nodes of their own. The fields of item 2 are optional, because an engine of v1 before CORE-014 does not send them (§14.7).
+ */
 function hasNodeFields(node: Record<string, unknown>): boolean {
   const text = node["text"];
   const chars = node["chars"];
+  const ownText = typeof text === "string" ? text : "";
   return (
     isId(node["id"]) &&
     typeof node["role"] === "string" &&
@@ -66,7 +128,11 @@ function hasNodeFields(node: Record<string, unknown>): boolean {
     ) &&
     isOptional(node["children"], Array.isArray) &&
     isOptional(node["child_count"], (count) => isInteger(count, 0, MAX_INDEX)) &&
-    isOptional(node["children_start"], (start) => isInteger(start, 0, MAX_INDEX))
+    isOptional(node["children_start"], (start) => isInteger(start, 0, MAX_INDEX)) &&
+    isOptional(node["lang"], isLanguageTag) &&
+    isOptional(node["dir"], isDirection) &&
+    isOptional(node["line_starts"], (starts) => hasLineStarts(starts, ownText)) &&
+    isOptional(node["runs"], (runs) => hasRuns(runs, ownText))
   );
 }
 

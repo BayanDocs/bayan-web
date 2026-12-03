@@ -12,8 +12,8 @@
 // not all fit into one message, the node holds a run of them and says how many it has; the mirror shows the node with all its children
 // by loading the parts it lacks with query.a11y { node, children: { start, count } }, one part at a time, as soon as it learns of them.
 // A part fills a gap next to the children the mirror holds and never replaces one, so loading moves none of the elements the mirror holds.
-// The one exception is the bridge's element: an editable node that first arrives in a part, while the mirror holds none, takes it there,
-// and with it any focus it had (a follow-up for WEB-005).
+// The one exception is the bridge's element: an editable node that first arrives in a part, while the mirror holds none, takes it there;
+// the bridge then gets the caret and selection the engine sent last, and its focus back if the move took it.
 //
 // A faulty engine cannot keep the mirror loading: each answer must hold the child its range starts with (so every answer adds to the
 // node's fixed number of children), no more than the range asked for, the node's unchanged number of children and only identifiers new
@@ -31,10 +31,18 @@
 // While no document is open the input bridge's element is inert, out of the tab order and the accessibility tree, so that it is never a
 // text box with no name and no text. The mirror is also marked translate="no": a browser's page translation would otherwise send the
 // document's text to a translation service, which is why the input bridges switch off spell checking too.
+//
+// Language, direction, lines and the selection (§14.7 item 2, WEB-005). Every element carries the `lang` and `dir` that its node sets,
+// and the document node always sets both, so the mirror reads in the document's language and direction instead of the page's English,
+// left to right, which stays the interface's (ADR-0021 decision 4). The parts of a node's text in another language or direction become
+// spans with their own `lang` and `dir`, and lines break where the engine's layout starts them, as far as a break cannot split a word
+// (src/a11y/text.ts). The editable text is the input bridge's element, a single line in v1's mock document: it gets the node's `lang`
+// and `dir` and holds the engine's selection, which the bridge shows, so that screen readers read what is selected.
 
-import type { A11yCaret, A11yNode, A11yTree, A11yUpdate, ChildRange } from "../engine/protocol.ts";
-import type { InputBridge } from "../input/bridge.ts";
-import { type ChildRun, checkTree, childRun, type Gap, gapsOf } from "./tree.ts";
+import type { A11yCaret, A11yNode, A11ySelection, A11yTree, A11yUpdate, ChildRange } from "../engine/protocol.ts";
+import { type InputBridge, noEditableState } from "../input/bridge.ts";
+import { lineBreaks, textGroups } from "./text.ts";
+import { type ChildRun, checkTree, childRun, type Gap, gapsOf, isBoundary } from "./tree.ts";
 
 /**
  * The most nodes the mirror holds before it stops loading parts: five times what one message may hold. Beyond it a document's remaining
@@ -72,6 +80,37 @@ export interface MirrorOptions {
   readonly onViolation: () => void;
 }
 
+/**
+ * Gives an element the language and direction its node sets (§14.7 item 2), and takes away any it had from an earlier node: the input
+ * bridge's element stands for the editable node of every tree. A node that sets neither inherits both from the element around it.
+ */
+function setLanguage(element: HTMLElement, node: Pick<A11yNode, "lang" | "dir"> | undefined): void {
+  const lang = node?.lang;
+  const dir = node?.dir;
+  if (typeof lang === "string") element.setAttribute("lang", lang);
+  else element.removeAttribute("lang");
+  if (typeof dir === "string") element.setAttribute("dir", dir);
+  else element.removeAttribute("dir");
+}
+
+/**
+ * Appends a node's text to its element: the runs in another language or direction as spans with their `lang` and `dir`, and a line break
+ * where the engine starts a line after white space (src/a11y/text.ts). A node without line_starts, from an engine of v1 before CORE-014,
+ * gets no breaks.
+ */
+function appendText(element: HTMLElement, node: A11yNode): void {
+  const text = node.text ?? "";
+  for (const group of textGroups(text, node.runs ?? [], lineBreaks(text, node.line_starts ?? []))) {
+    let container = element;
+    if (group.run !== null) {
+      container = document.createElement("span");
+      setLanguage(container, group.run);
+      element.append(container);
+    }
+    for (const piece of group.pieces) container.append(piece ?? document.createElement("br"));
+  }
+}
+
 /** The first range of a mirrored node's children that it lacks, in constant time: in front of its run, or behind it. */
 function firstGap(node: Mirrored): Gap | undefined {
   if (node.before.length < node.runStart) {
@@ -106,6 +145,9 @@ export class AccessibilityMirror {
   #editable: A11yNode | undefined;
   /** The node the bridge's element stands for. */
   #editableId: number | undefined;
+  /** The caret and selection the engine sent last, for an editable node that arrives later, in a part. */
+  #caret: A11yCaret | null = null;
+  #selection: readonly A11ySelection[] = [];
   /** Counts the trees the mirror has held: a part that arrives for an older one is dropped. */
   #generation = 0;
   #loading = false;
@@ -140,7 +182,7 @@ export class AccessibilityMirror {
     this.#container.replaceChildren(root.element);
     this.#keepBridge();
     this.#bridge.element.inert = false;
-    if (!this.#setCaret(tree.caret)) return;
+    if (!this.#setSelection(tree.caret, tree.selection)) return;
     this.#loadNext();
   }
 
@@ -179,7 +221,7 @@ export class AccessibilityMirror {
       }
     }
     this.#keepBridge();
-    if (!this.#setCaret(update.caret)) return;
+    if (!this.#setSelection(update.caret, update.selection)) return;
     this.#loadNext();
   }
 
@@ -188,7 +230,8 @@ export class AccessibilityMirror {
     this.#forgetAll();
     this.#broken = false;
     this.#container.replaceChildren(this.#bridge.element);
-    this.#bridge.sync({ name: "", text: "", caret: null });
+    this.#bridge.sync(noEditableState);
+    setLanguage(this.#bridge.element, undefined);
     this.#bridge.element.inert = true;
   }
 
@@ -202,17 +245,26 @@ export class AccessibilityMirror {
     if (!this.#container.contains(this.#bridge.element)) this.#container.append(this.#bridge.element);
   }
 
-  /** Writes the editable node's text and caret into the bridge. A caret beyond the editable text breaks the protocol. */
-  #setCaret(caret: A11yCaret | null): boolean {
+  /**
+   * Writes the editable node's text, caret and selection into the bridge: the selection's first range whose ends both lie in the editable
+   * text, whose focus is the caret, or else the caret alone (§14.7 item 2; a tree without `selection`, from an engine of v1 before
+   * CORE-014, selects nothing). Offsets in the editable text beyond it or inside a surrogate pair break the protocol (§7, §14.4).
+   */
+  #setSelection(caret: A11yCaret | null, selection: readonly A11ySelection[] | null | undefined): boolean {
+    this.#caret = caret;
+    this.#selection = selection ?? [];
     const node = this.#editable;
     if (node === undefined) return true;
     const text = node.text ?? "";
-    const offset = caret !== null && caret.node === node.id ? caret.offset : null;
-    if (offset !== null && offset > text.length) {
+    const inText = (position: { node: number; offset: number }) => position.node === node.id;
+    const range = (selection ?? []).find((candidate) => inText(candidate.anchor) && inText(candidate.focus));
+    const focus = range?.focus.offset ?? (caret !== null && inText(caret) ? caret.offset : null);
+    const anchor = range?.anchor.offset ?? focus;
+    if ((focus !== null && !isBoundary(text, focus)) || (anchor !== null && !isBoundary(text, anchor))) {
       this.#violation();
       return false;
     }
-    this.#bridge.sync({ name: node.name ?? "", text, caret: offset });
+    this.#bridge.sync({ node: node.id, name: node.name ?? "", text, caret: focus, anchor });
     return true;
   }
 
@@ -224,6 +276,8 @@ export class AccessibilityMirror {
     this.#partialHead = 0;
     this.#editable = undefined;
     this.#editableId = undefined;
+    this.#caret = null;
+    this.#selection = [];
   }
 
   /** A node and every node below it, without recursion, one child at a time. */
@@ -286,6 +340,7 @@ export class AccessibilityMirror {
     };
     const element = mirrored.element;
     element.dataset["nodeId"] = String(node.id);
+    setLanguage(element, node);
     this.#nodes.set(node.id, mirrored);
     place(mirrored);
     if (bridged) {
@@ -297,7 +352,7 @@ export class AccessibilityMirror {
     if (node.name !== undefined && node.name !== null && node.role === "document") {
       element.setAttribute("aria-label", node.name);
     }
-    if (node.text !== undefined && node.text !== null) element.append(node.text);
+    if (node.text !== undefined && node.text !== null) appendText(element, node);
     const children = node.children ?? [];
     for (const [offset, child] of children.entries()) {
       const built = this.#build(child, level + 1, mirrored, run.start + offset, (placed) => mirrored.run.push(placed));
@@ -371,6 +426,8 @@ export class AccessibilityMirror {
     // registers it (#build), so the lists and the mirror's nodes always agree; the elements follow as one fragment.
     const inFront = gap.start < node.runStart;
     const list = inFront ? node.before : node.after;
+    const hadEditable = this.#editable !== undefined;
+    const focused = document.activeElement === this.#bridge.element;
     const fragment = document.createDocumentFragment();
     const children = tree.root.children ?? [];
     for (const [offset, child] of children.entries()) {
@@ -383,6 +440,12 @@ export class AccessibilityMirror {
       fragment,
       next !== undefined && next.element.parentNode === node.element ? next.element : null,
     );
+    if (!hadEditable && this.#editable !== undefined) {
+      // The part brought the editable text, and the bridge's element moved into it: it gets the text, caret and selection the engine
+      // sent last, and the keyboard focus that the move took from it.
+      if (!this.#setSelection(this.#caret, this.#selection)) return;
+      if (focused && document.activeElement !== this.#bridge.element) this.#bridge.focus();
+    }
   }
 
   #elementFor(node: A11yNode): HTMLElement {

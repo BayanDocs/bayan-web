@@ -14,6 +14,7 @@ export function DocumentView() {
   const overlay = useRef<HTMLCanvasElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
   const offer = useRef<HTMLButtonElement>(null);
+  const edit = useRef<HTMLFieldSetElement>(null);
   const controller = useRef<DocumentController | null>(null);
   const [status, setStatus] = useState<DocumentStatus | null>(null);
 
@@ -27,6 +28,7 @@ export function DocumentView() {
         overlay: overlay.current,
         mirror: mirror.current,
         offer,
+        edit,
       },
       setStatus,
     );
@@ -42,7 +44,23 @@ export function DocumentView() {
   const zoom = status?.zoom ?? 1;
   return (
     <div className="document-view" data-engine-state={status?.engine ?? "starting"} data-input-bridge={status?.bridge}>
-      <div className="document-toolbar" role="toolbar" aria-label="View">
+      <div className="document-toolbar" role="toolbar" aria-label="Document tools">
+        {/* Cut, Copy and Paste: the session manifest's commands that the shell carries out through the browser's clipboard (spec §14.3,
+            §14.5), with the manifest's labels. The ribbon that ADR-0019 generates from the manifest replaces this group. While the
+            engine restarts the commands go, and keyboard focus on one of them first moves to the "Pages" region (DocumentController). */}
+        {status !== null && status.commands.length > 0 ? (
+          <fieldset ref={edit} className="document-toolbar__group" aria-label="Edit">
+            {status.commands.map((command) => (
+              <Button
+                key={command.id}
+                className="tool-button"
+                onPress={() => controller.current?.clipboardCommand(command.action)}
+              >
+                {command.label}
+              </Button>
+            ))}
+          </fieldset>
+        ) : null}
         <Button className="tool-button" onPress={() => controller.current?.zoomOut()} isDisabled={zoom <= zoomSteps[0]}>
           Zoom out
         </Button>

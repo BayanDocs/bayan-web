@@ -10,6 +10,7 @@ import {
   EngineUnavailableError,
 } from "../../src/engine/client.ts";
 import { type EventType, PROTOCOL_VERSION, type Restart, type UiManifest } from "../../src/engine/protocol.ts";
+import { editMessage, type PlatformEdit } from "../../src/input/edits.ts";
 import { decideKey, type KeyData, keyDataOf, sendsKey } from "../../src/input/keys.ts";
 import { pagePixels, tileGrid, tileSpec } from "../../src/view/tiles.ts";
 
@@ -23,7 +24,9 @@ import { pagePixels, tileGrid, tileSpec } from "../../src/view/tiles.ts";
 // - a11y-limits.json: which accessibility trees the shell accepts, and which parts of a node's children it asks for (src/a11y/tree.ts,
 //   §14.7 item 1);
 // - keys.json: which presses the shell sends to the engine (src/input/keys.ts), with the key data that the engine resolves for each
-//   platform and runtime, which the file's engine cases hold (§14.3); the shell must be able to read the key data of every one of them.
+//   platform and runtime, which the file's engine cases hold (§14.3); the shell must be able to read the key data of every one of them;
+// - text-input.json: the input.text or input.select that the bridges send for a platform's edit of the mirrored text (src/input/edits.ts,
+//   §14.4), whose result in the engine bayan-core's tests check; tests/e2e/input.spec.ts takes the same paths through the real bridges.
 // A case of these files that this test does not recognize, by its `for`, its fields, its inputs or its expectations, fails it, so that a
 // new case cannot pass unnoticed (§15); cases for the engine, the bindings and the desktop shell are recognized and left to them. A vector
 // file of the package that this test does not run fails it too, so that a new area cannot pass unnoticed either.
@@ -325,9 +328,38 @@ describe("conformance vectors (engine protocol §15)", () => {
     expect(run).toBeGreaterThanOrEqual(30);
   });
 
+  it("text-input.json: every shell case, against the messages the input bridges make for a platform's edit", () => {
+    const cases = recognizedCases(vectorFile("text-input"), [
+      { fields: ["id", "description", "for", "before", "platform", "send", "expect"], for: ["shell", "engine"] },
+      { fields: ["id", "description", "for", "before", "steps", "expect"], for: ["engine"] },
+    ]);
+    let run = 0;
+    for (const testCase of cases) {
+      if (!isOurs(testCase)) continue;
+      const id = String(testCase["id"]);
+      // The mirrored text and its selection: the focus at the end of the text and the anchor at the focus where they are left out.
+      const before = testCase["before"] as Json;
+      expect(
+        keysOf(before).every((field) => ["anchor", "focus", "node", "text"].includes(field)),
+        `${id}: an unknown input`,
+      ).toBe(true);
+      const text = before["text"] as string;
+      const focus = (before["focus"] as number | undefined) ?? text.length;
+      const selection = { anchor: (before["anchor"] as number | undefined) ?? focus, focus };
+      const edit = platformEdit(testCase["platform"] as Json, id);
+      // What the engine makes of the message is bayan-core's to check; the shell's part is the message.
+      expect(keysOf(testCase["expect"]), `${id}: an unknown expectation`).toEqual(["anchor", "focus", "text"]);
+      const send = testCase["send"] as Json;
+      expect(keysOf(send), `${id}: an unknown message`).toEqual(["payload", "type"]);
+      expect(editMessage(before["node"] as number, selection, edit), id).toEqual(send);
+      run += 1;
+    }
+    expect(run).toBeGreaterThanOrEqual(7);
+  });
+
   it("runs every vector file of the pinned package, the files that check:engine requires", () => {
     // The areas of the tests above, one each.
-    const areas = ["restart", "tile-grid", "a11y-limits", "keys"];
+    const areas = ["restart", "tile-grid", "a11y-limits", "keys", "text-input"];
     // conformance.schema.json describes the files' format; every other file holds the vectors of one area.
     const files = readdirSync(new URL("../../engine-package/conformance/", import.meta.url));
     expect(files.filter((name) => name !== "conformance.schema.json").sort()).toEqual(
@@ -351,8 +383,44 @@ describe("conformance vectors (engine protocol §15)", () => {
     expect(() => recognizedCases({ ...file, cases: [shellCase, shellCase] }, kinds)).toThrow(/not one this test/);
     expect(() => generatedTree({ generator: "spiral", depth: 3 }, "x")).toThrow(/unknown generator/);
     expect(() => generatedTree({ generator: "chain", depth: 3, extra: 1 }, "x")).toThrow(/unknown generator/);
+    expect(() => platformEdit({ splice: { at: 1 }, text: "x" }, "x")).toThrow(/unknown form/);
+    expect(() => platformEdit({ replace: { start: 1, end: 2, step: 1 }, text: "x" }, "x")).toThrow(/unknown form/);
   });
 });
+
+/** A case's platform edit (PlatformEdit in conformance.schema.json) in the form the bridges make it; throws on any other form. */
+function platformEdit(platform: Json, id: string): PlatformEdit {
+  const form = keysOf(platform).join();
+  const range = (value: unknown, fields: string) => {
+    if (keysOf(value).join() !== fields) throw new Error(`${id}: a platform edit of an unknown form`);
+    return value as Record<string, number>;
+  };
+  const text = platform["text"] as string;
+  switch (form) {
+    case "replace,text": {
+      const { start, end } = range(platform["replace"], "end,start");
+      return { kind: "replace", start: start as number, end: end as number, text };
+    }
+    case "replace_from_caret,text": {
+      const { from, length } = range(platform["replace_from_caret"], "from,length");
+      return { kind: "replace-from-caret", from: from as number, length: length as number, text };
+    }
+    case "insert,text":
+      return { kind: "insert", offset: platform["insert"] as number, text };
+    case "delete": {
+      const { start, end } = range(platform["delete"], "end,start");
+      return { kind: "delete", start: start as number, end: end as number };
+    }
+    case "select": {
+      const { anchor, focus } = range(platform["select"], "anchor,focus");
+      return { kind: "select", anchor: anchor as number, focus: focus as number };
+    }
+    case "caret":
+      return { kind: "caret", offset: platform["caret"] as number };
+    default:
+      throw new Error(`${id}: a platform edit of an unknown form`);
+  }
+}
 
 /** A paragraph of the generated trees. */
 const paragraph = (id: number, text: string): Json => ({ id, role: "paragraph", text });

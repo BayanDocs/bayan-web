@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { UiManifest } from "../../src/engine/protocol.ts";
-import { decideKey, type KeyEvent, type KeyPress, keyDataOf, matches, noKeys, sendsKey } from "../../src/input/keys.ts";
+import {
+  decideKey,
+  type KeyEvent,
+  type KeyPress,
+  keyDataOf,
+  matches,
+  noKeys,
+  sendsKey,
+  shellCommandsOf,
+} from "../../src/input/keys.ts";
 
 // The key decision of engine protocol §14.3 (src/input/keys.ts). The conformance vectors of keys.json run against it in
 // conformance.test.ts; these tests cover what the vectors leave out: how the manifest becomes key data, and the keydown handler's view.
@@ -154,5 +163,24 @@ describe("the manifest's labels (spec §14.3 item 1)", () => {
     expect(keys.labels.get("edit.copy")).toEqual(["Ctrl+C"]);
     // A shell_action this shell does not know: the command is neither sent nor offered.
     expect(keys.labels.has("edit.paste.special")).toBe(false);
+  });
+});
+
+describe("the commands the shell carries out itself (spec §14.3, §14.5)", () => {
+  it("are those with a shell_action the shell knows, in the manifest's order, with their labels", () => {
+    const binding = { key: "x", ctrl: true, shift: false, alt: false, meta: false, label: "Ctrl+X" };
+    const commands = [
+      { id: "edit.undo", label: "Undo", bindings: [binding] },
+      { id: "edit.cut", label: "Cut", bindings: [binding], shell_action: "cut" },
+      { id: "edit.copy", label: "Copy", bindings: [], shell_action: "copy" },
+      { id: "view.zoom.in", label: "Zoom in", bindings: [], shell_action: "zoom_in" },
+      { id: "edit.paste", label: "Paste", bindings: [], shell_action: "paste" },
+      { id: "format.bold.toggle", label: "Bold", bindings: [], shell_action: null },
+    ] as UiManifest["commands"];
+    expect(shellCommandsOf({ commands })).toEqual([
+      { id: "edit.cut", label: "Cut", action: "cut" },
+      { id: "edit.copy", label: "Copy", action: "copy" },
+      { id: "edit.paste", label: "Paste", action: "paste" },
+    ]);
   });
 });

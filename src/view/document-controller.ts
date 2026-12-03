@@ -12,6 +12,7 @@ import { AccessibilityMirror } from "../a11y/mirror.ts";
 import {
   EngineClient as Client,
   type EngineClient,
+  EngineRequestError,
   EngineSessionEndedError,
   type EngineState,
   type StopReason,
@@ -21,6 +22,8 @@ import type {
   A11yNode,
   A11yTree,
   ChildRange,
+  ClipboardItem as ClipboardContent,
+  Hit,
   InputKey,
   PageInfo,
   PageRect,
@@ -30,10 +33,21 @@ import type {
 import { BLU_PER_DIP, PROTOCOL_VERSION } from "../engine/protocol.ts";
 import { startEngineWorker } from "../engine/start.ts";
 import type { InputBridge, InputSink } from "../input/bridge.ts";
+import { readClipboard, sharedFormats, shellClipboardFormats, writeClipboard } from "../input/clipboard.ts";
 import { createInputBridge } from "../input/create-bridge.ts";
-import { type KeyData, keyDataOf, noKeys } from "../input/keys.ts";
+import type { EditMessage } from "../input/edits.ts";
+import {
+  type KeyData,
+  keyDataOf,
+  noKeys,
+  type ShellAction,
+  type ShellCommand,
+  shellCommandsOf,
+} from "../input/keys.ts";
+import { InputQueue } from "../input/queue.ts";
 import { measureNames, recordDuration, roundTripName } from "../metrics.ts";
 import { Compositor, type FrameReport } from "./compositor.ts";
+import { hitTest } from "./hit-test.ts";
 import {
   type ContentLayout,
   contentLayout,
@@ -66,6 +80,11 @@ export interface DocumentStatus {
   readonly reload: boolean;
   readonly zoom: number;
   readonly bridge: InputBridge["kind"];
+  /**
+   * The commands the interface's Edit group offers: those of the session's manifest that the shell carries out through the browser's
+   * clipboard (spec §14.3, §14.5), in the manifest's order; none without a session. ADR-0019's generated ribbon replaces the group.
+   */
+  readonly commands: readonly ShellCommand[];
 }
 
 /** What the status line says when the engine stops, by why it stopped (spec §12.1 step 2, §14.1, §14.2); never the engine's own words. */
@@ -95,6 +114,8 @@ export interface DocumentElements {
   readonly mirror: HTMLElement;
   /** The button of the offer (spec §12.1, point 3), which React renders while the offer stands and removes when it goes; null without it. */
   readonly offer: { readonly current: HTMLElement | null };
+  /** The Edit group, which React renders while the session offers its commands and removes when they go; null without it. */
+  readonly edit: { readonly current: HTMLElement | null };
 }
 
 /** A key press or input event on its way to the engine and back, for the latency measurements of WEB-002 (AC-4). */
@@ -125,6 +146,8 @@ export class DocumentController {
   readonly #onStatus: (status: DocumentStatus) => void;
   readonly #compositor: Compositor;
   readonly #bridge: InputBridge;
+  /** What the bridge reports goes to the engine through it, and so do the Edit group's commands. */
+  readonly #inputSink: InputSink;
   readonly #mirror: AccessibilityMirror;
   readonly #abort = new AbortController();
   #client: EngineClient | undefined;
@@ -135,6 +158,15 @@ export class DocumentController {
   #devicePixelRatio = 1;
   /** The keys the engine handles and those the shell keeps, from the session's UI manifest (spec §14.3). */
   #keys: KeyData = noKeys;
+  /** The clipboard formats that the browser can exchange as bytes, which hello lists (spec §14.5). */
+  readonly #shellFormats: readonly string[] = shellClipboardFormats({
+    ClipboardItem: globalThis.ClipboardItem,
+    clipboard: navigator.clipboard,
+  });
+  /** The formats in both lists, the shell's and the session's welcome: what a paste reads and a copy writes (spec §14.5). */
+  #clipboardFormats: readonly string[] = [];
+  /** Keeps input in the order it happened while a paste's bytes are read (src/input/queue.ts). */
+  readonly #queue = new InputQueue();
   #status: DocumentStatus;
   #probes: Probe[] = [];
   /** A mouse pointerdown waits for its mousedown, which carries the click count. */
@@ -167,7 +199,8 @@ export class DocumentController {
       onViolation: () => this.#client?.violation(),
       blink: !reducedMotion,
     });
-    this.#bridge = createInputBridge(this.#sink(), { keys: () => this.#keys });
+    this.#inputSink = this.#sink();
+    this.#bridge = createInputBridge(this.#inputSink, { keys: () => this.#keys });
     this.#mirror = new AccessibilityMirror(elements.mirror, this.#bridge, {
       load: (node, children) => this.#loadChildren(node, children),
       onViolation: () => this.#client?.violation(),
@@ -180,6 +213,7 @@ export class DocumentController {
       reload: false,
       zoom: 1,
       bridge: this.#bridge.kind,
+      commands: [],
     };
     this.#listen();
   }
@@ -292,6 +326,60 @@ export class DocumentController {
     this.#setStatus({ zoom });
   }
 
+  /**
+   * Carries out a clipboard command of the Edit group (spec §14.3, §14.5) as the copy, cut and paste events do. Copy and cut write the
+   * engine's items with navigator.clipboard.write during the press's user activation. Paste has no paste event to read from, so it reads the
+   * clipboard with navigator.clipboard.read(), which the browser may refuse or first ask the user about; then the status line points to
+   * the keyboard, whose paste needs no permission. Keyboard focus goes back to the document, as after a command of Word's ribbon.
+   */
+  clipboardCommand(action: ShellAction): void {
+    const formats = this.#clipboardFormats;
+    if (this.#client === undefined || this.#docId === null || formats.length === 0) return;
+    if (action === "paste") {
+      // The bytes join the input in order when they arrive: the queue does not wait for an answer the user may take long to give.
+      readClipboard(navigator.clipboard, formats).then(
+        (items) => {
+          if (items.length > 0) this.#inputSink.paste(Promise.resolve(items), performance.now());
+        },
+        () =>
+          this.#setStatus({
+            message: "The browser did not let the app read the clipboard. Paste with the keyboard shortcut instead.",
+          }),
+      );
+    } else {
+      const items = this.#inputSink.copy(action === "cut");
+      const clipboard: Partial<Pick<Clipboard, "write">> | undefined = navigator.clipboard;
+      const written =
+        clipboard?.write === undefined || typeof ClipboardItem !== "function"
+          ? Promise.reject(new Error("The browser cannot write to the clipboard."))
+          : writeClipboard(clipboard as Pick<Clipboard, "write">, ClipboardItem, formats, items);
+      // Nothing selected is no failure: the engine gave nothing to write.
+      written.catch(() =>
+        items.then(
+          (answer) => {
+            if (answer.length > 0)
+              this.#setStatus({ message: "The browser did not let the app write to the clipboard." });
+          },
+          () => undefined,
+        ),
+      );
+    }
+    this.#bridge.focus();
+  }
+
+  /**
+   * The engine's text position at a point in client coordinates, as a pointer event gives one (spec §14.4, src/view/hit-test.ts): the
+   * node, the caret position nearest to the point and the character under it, or null off the pages. Converted as input.pointer's points
+   * are. Nothing calls it in v1; WEB-101 and WEB-102 bring its first callers. Rejects without a document.
+   */
+  hitAt(clientX: number, clientY: number): Promise<Hit | null> {
+    const client = this.#client;
+    const docId = this.#docId;
+    if (client === undefined || docId === null) return Promise.reject(new Error("No document is open."));
+    const box = this.#elements.scroller.getBoundingClientRect();
+    return hitTest(client, docId, this.#transform(), clientX - box.left, clientY - box.top);
+  }
+
   /** Gives the document keyboard focus. */
   focus(): void {
     this.#bridge.focus();
@@ -315,6 +403,11 @@ export class DocumentController {
     // the button moves to the document area, the "Pages" region, before that: the browser would move it to the page itself, which leaves
     // a keyboard user nowhere (ADR-0020 decision 5). Not to whatever follows the button either, which the user never chose.
     if (change.offer === null && this.#offerFocused()) this.#elements.scroller.focus({ preventScroll: true });
+    // The same for the Edit group's buttons, which go with the session.
+    const edit = this.#elements.edit.current;
+    if (change.commands?.length === 0 && edit !== null && edit.contains(document.activeElement)) {
+      this.#elements.scroller.focus({ preventScroll: true });
+    }
     this.#status = { ...this.#status, ...change };
     this.#onStatus(this.#status);
   }
@@ -377,6 +470,9 @@ export class DocumentController {
     this.#docId = null;
     this.#opening = false;
     this.#keys = noKeys;
+    this.#clipboardFormats = [];
+    this.#queue.clear();
+    this.#setStatus({ commands: [] });
     this.#probes = [];
     this.#compositor.reset();
     this.#setPages([]);
@@ -386,21 +482,26 @@ export class DocumentController {
 
   /**
    * hello and ui.manifest: a new session (spec §5, §14.1). Resolves with whether it started and is still the current one. hello offers
-   * protocol version 1 and names the system the browser runs on, which the engine uses only to resolve the manifest's key bindings
-   * (§14.3). A refused hello stops the client for good (src/engine/client.ts), and a refused ui.manifest leaves the session without keys.
+   * protocol version 1, names the system the browser runs on, which the engine uses only to resolve the manifest's key bindings (§14.3),
+   * and lists the clipboard formats the browser can exchange as bytes; welcome lists the engine's (§14.5). A refused hello stops the
+   * client for good (src/engine/client.ts), and a refused ui.manifest leaves the session without keys.
    */
   async #startSession(client: EngineClient): Promise<boolean> {
     const session = this.#session;
     try {
-      await client.request("hello", {
+      const welcome = await client.request("hello", {
         protocol_versions: [PROTOCOL_VERSION],
         shell: { name: "bayan-web", version: "0.0.0", platform: browserPlatform(navigator), runtime: "browser" },
-        capabilities: { ime: true, accessibility: true, clipboard_formats: ["text/plain"] },
+        capabilities: { ime: true, accessibility: true, clipboard_formats: [...this.#shellFormats] },
         locale: navigator.language,
       });
+      // An engine without clipboard_formats, of v1 before CORE-014, reads and writes no clipboard formats (§14.7).
+      const engineFormats = welcome.clipboard_formats ?? [];
       const manifest = await client.request("ui.manifest", { locale: navigator.language });
       if (session !== this.#session) return false;
+      this.#clipboardFormats = sharedFormats(this.#shellFormats, engineFormats);
       this.#keys = keyDataOf(manifest);
+      this.#setStatus({ commands: shellCommandsOf(manifest) });
       return true;
     } catch (error) {
       // The session ended (EngineSessionEndedError: the engine.error that ended it says what follows), the client stopped (its state says
@@ -650,9 +751,13 @@ export class DocumentController {
       .catch(() => undefined);
   }
 
-  /** What the input bridge reports, as engine messages; each starts a latency probe. */
+  /**
+   * What the input bridge reports, as engine messages, each sent when everything before it has been (src/input/queue.ts); each starts a
+   * latency probe. When the engine refuses an edit, the bridge shows the engine's text and selection again, not what the edit expected
+   * (§14.4): a refused edit changes nothing.
+   */
   #sink(): InputSink {
-    const send = (time: number, request: () => Promise<unknown> | undefined) => {
+    const send = (time: number, request: () => Promise<unknown> | undefined, edits = false) => {
       const probe: Probe = {
         start: time,
         replied: false,
@@ -675,34 +780,75 @@ export class DocumentController {
           );
           probe.replied = true;
         },
-        () => {
+        (error: unknown) => {
           this.#probes = this.#probes.filter((candidate) => candidate !== probe);
+          if (edits && error instanceof EngineRequestError) this.#bridge.restore();
         },
       );
     };
-    const docId = () => this.#docId;
+    // Each message takes the document of the moment it is sent, not of the event: a session that ended meanwhile sends nothing.
+    const inOrder = (time: number, request: (client: EngineClient, docId: number) => Promise<unknown>, edits = false) =>
+      this.#queue.run(() => {
+        const client = this.#client;
+        const docId = this.#docId;
+        send(time, () => (client === undefined || docId === null ? undefined : request(client, docId)), edits);
+      });
     return {
-      key: (message: Omit<InputKey, "doc_id">, time) => {
-        const id = docId();
-        send(time, () => (id === null ? undefined : this.#client?.request("input.key", { ...message, doc_id: id })));
-      },
-      text: (text, time) => {
-        const id = docId();
-        send(time, () => (id === null ? undefined : this.#client?.request("input.text", { doc_id: id, text })));
-      },
-      composition: (phase, text, selection, time) => {
-        const id = docId();
-        send(time, () =>
-          id === null
-            ? undefined
-            : this.#client?.request("input.composition", {
-                doc_id: id,
-                phase,
-                text,
-                ...(selection === null ? {} : { selection }),
-              }),
-        );
-      },
+      key: (message: Omit<InputKey, "doc_id">, time) =>
+        inOrder(time, (client, docId) => client.request("input.key", { ...message, doc_id: docId })),
+      edit: (message: EditMessage, time) =>
+        inOrder(
+          time,
+          (client, docId) =>
+            message.type === "input.text"
+              ? client.request("input.text", { ...message.payload, doc_id: docId })
+              : client.request("input.select", { ...message.payload, doc_id: docId }),
+          true,
+        ),
+      composition: (phase, text, selection, time) =>
+        inOrder(time, (client, docId) =>
+          client.request("input.composition", {
+            doc_id: docId,
+            phase,
+            text,
+            ...(selection === null ? {} : { selection }),
+          }),
+        ),
+      paste: (items, time) =>
+        this.#queue.after(items, (read: readonly ClipboardContent[]) => {
+          if (read.length === 0) return;
+          const client = this.#client;
+          const docId = this.#docId;
+          if (client === undefined || docId === null) return;
+          // The bytes travel as transferred ArrayBuffers, which the worker host copies into the engine (spec §3.2).
+          const transfer = read.map((item) => item.blob);
+          send(
+            time,
+            () =>
+              client.request(
+                "input.paste",
+                { doc_id: docId, items: read.map((item) => ({ mime: item.mime, blob: item.blob })) },
+                transfer,
+              ),
+            true,
+          );
+        }),
+      copy: (cut) =>
+        new Promise<readonly ClipboardContent[]>((resolve, reject) =>
+          this.#queue.run(
+            () => {
+              const client = this.#client;
+              const docId = this.#docId;
+              if (client === undefined || docId === null) {
+                reject(new Error("No document is open."));
+                return;
+              }
+              client.request("clipboard.copy", { doc_id: docId, cut }).then((reply) => resolve(reply.items), reject);
+            },
+            () => reject(new Error("The session ended.")),
+          ),
+        ),
+      clipboardFormats: () => this.#clipboardFormats,
       focusChanged: (focused) => this.#compositor.setFocused(focused),
     };
   }

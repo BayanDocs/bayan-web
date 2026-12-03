@@ -557,3 +557,57 @@ test("updates take time in proportion to what they change, not to the tree aroun
   await expect(owner.locator("> p")).toHaveCount(20_000);
   expect(await problems()).toEqual([]);
 });
+
+test("the mirror reads in the document's language and direction: the Arabic paragraph right to left with its English run as a span, and lines where the engine breaks them", async ({
+  page,
+}) => {
+  const problems = await collectProblems(page);
+  await page.goto("/");
+  await waitForDocument(page);
+  const mirror = page.getByTestId("a11y-mirror");
+  // The document node's language and direction (spec §14.7 item 2), not the page's: the interface stays English, left to right.
+  const documentElement = mirror.locator('[role="document"]');
+  await expect(documentElement).toHaveAttribute("lang", "en");
+  await expect(documentElement).toHaveAttribute("dir", "ltr");
+  // The mock document's Arabic paragraph, and in it the English phrase, a run with a language and direction of its own.
+  const arabic = mirror.locator('p[lang="ar"]');
+  await expect(arabic).toHaveAttribute("dir", "rtl");
+  const run = arabic.locator("span");
+  await expect(run).toHaveText("Hello, world");
+  await expect(run).toHaveAttribute("lang", "en");
+  await expect(run).toHaveAttribute("dir", "ltr");
+  // Its two lines (the engine's line_starts [0, 84]): one break, after the space that ends the first line, and every character of
+  // the text kept, so that a screen reader reads the same words (the paragraph's 105 code units).
+  const lines = (element: HTMLElement) => ({
+    after: [...element.querySelectorAll("br")].map((br) => br.previousSibling?.textContent?.at(-1) ?? null),
+    length: element.textContent?.length ?? 0,
+  });
+  expect(await arabic.evaluate(lines)).toEqual({ after: [" "], length: 105 });
+  // A paragraph of three lines has two breaks; a heading of one line has none.
+  expect(await mirror.locator('[data-node-id="3"]').evaluate(lines)).toEqual({ after: [" ", " "], length: 211 });
+  expect(await mirror.locator('[data-node-id="2"]').evaluate(lines)).toEqual({ after: [], length: 23 });
+  // The editable line sets no language of its own: the bridge's element takes the document's.
+  const bridgeElement = page.locator(".input-bridge");
+  expect(await bridgeElement.getAttribute("lang")).toBeNull();
+  expect(await bridgeElement.evaluate((element) => element.closest("[lang]")?.getAttribute("role"))).toBe("document");
+  expect(await problems()).toEqual([]);
+});
+
+test("an editable line that first arrives in a loaded part gets the engine's text and name, and keeps keyboard focus", async ({
+  page,
+}) => {
+  const problems = await collectProblems(page);
+  // The reply for the whole document holds only the heading and the first paragraph; the editable line comes in a part.
+  await standInForParts(page, { extra: 0, perMessage: 1_000, holdOwn: 2 });
+  await page.goto("/");
+  await waitForDocument(page);
+  const bridgeElement = page.locator(".input-bridge");
+  // Until then the mirror holds no editable text, and the bridge's element, at its end, has no name.
+  await expect(bridgeElement).toHaveAttribute("aria-label", "");
+  await bridgeElement.focus();
+  await releaseParts(page);
+  const editable = page.getByRole("textbox", { name: "Editable line" });
+  await expect(editable).toBeFocused();
+  await typeIntoTheEditableLine(page, "ok");
+  expect(await problems()).toEqual([]);
+});
