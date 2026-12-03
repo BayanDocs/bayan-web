@@ -38,6 +38,37 @@ async function selectEll(page: Page): Promise<void> {
     .toEqual([1, 4]);
 }
 
+/**
+ * Records how each of the page's navigator.clipboard.write calls ends, "written" or "refused", in the order they were made. The browser
+ * writes only once the engine has answered clipboard.copy, after the copy event, so a test that pastes what it copied first waits for
+ * the write: on CI's macOS runners a paste right after the copy read the clipboard before the write had finished.
+ */
+async function recordClipboardWrites(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const writes: string[] = [];
+    Object.assign(globalThis, { __clipboardWrites: writes });
+    const write = Clipboard.prototype.write;
+    Clipboard.prototype.write = function (this: Clipboard, items: ClipboardItems) {
+      const index = writes.push("pending") - 1;
+      const written = Reflect.apply(write, this, [items]) as Promise<void>;
+      written.then(
+        () => {
+          writes[index] = "written";
+        },
+        () => {
+          writes[index] = "refused";
+        },
+      );
+      return written;
+    };
+  });
+}
+
+/** How the page's clipboard writes have ended so far (recordClipboardWrites). */
+function clipboardWrites(page: Page): Promise<string[]> {
+  return page.evaluate(() => [...(globalThis as unknown as { __clipboardWrites: string[] }).__clipboardWrites]);
+}
+
 /** The clipboard messages sent since `from`. */
 async function clipboardMessages(page: Page, from: number): Promise<SentInput[]> {
   return (await sentInput(page))
@@ -52,11 +83,13 @@ test("copy writes the engine's selection to the clipboard, and paste sends the c
   const problems = await collectProblems(page);
   await allowClipboard(page, browserName);
   await recordInput(page);
+  await recordClipboardWrites(page);
   await openAndFocus(page);
   await selectEll(page);
   const from = (await sentInput(page)).length;
   await page.keyboard.press("ControlOrMeta+C");
   await expect.poll(() => clipboardMessages(page, from)).toEqual([{ type: "clipboard.copy", cut: false }]);
+  await expect.poll(() => clipboardWrites(page)).toEqual(["written"]);
   // Copying changes nothing; pasting at the end inserts the engine's bytes, read back from the clipboard.
   await page.keyboard.press("End");
   await page.keyboard.press("ControlOrMeta+V");
@@ -72,11 +105,13 @@ test("cut writes the engine's selection to the clipboard and the engine deletes 
   const problems = await collectProblems(page);
   await allowClipboard(page, browserName);
   await recordInput(page);
+  await recordClipboardWrites(page);
   await openAndFocus(page);
   await selectEll(page);
   const from = (await sentInput(page)).length;
   await page.keyboard.press("ControlOrMeta+X");
   await expect.poll(() => engineText(page)).toBe("ho");
+  await expect.poll(() => clipboardWrites(page)).toEqual(["written"]);
   await page.keyboard.press("End");
   await page.keyboard.press("ControlOrMeta+V");
   await expect.poll(() => engineText(page)).toBe("hoell");
@@ -93,12 +128,15 @@ test("copy and cut with nothing selected leave the clipboard as it was, and dele
 }) => {
   await allowClipboard(page, browserName);
   await recordInput(page);
+  await recordClipboardWrites(page);
   await openAndFocus(page);
   await selectEll(page);
   await page.keyboard.press("ControlOrMeta+C");
+  await expect.poll(() => clipboardWrites(page)).toEqual(["written"]);
   await page.keyboard.press("End");
   const from = (await sentInput(page)).length;
-  // The engine answers both with no items: the promised data is refused, and the browser keeps the clipboard's content.
+  // The engine answers both with no items: the promised data is refused, the browser refuses both writes, and it keeps the clipboard's
+  // content.
   await page.keyboard.press("ControlOrMeta+C");
   await page.keyboard.press("ControlOrMeta+X");
   await expect
@@ -107,6 +145,7 @@ test("copy and cut with nothing selected leave the clipboard as it was, and dele
       { type: "clipboard.copy", cut: false },
       { type: "clipboard.copy", cut: true },
     ]);
+  await expect.poll(() => clipboardWrites(page)).toEqual(["written", "refused", "refused"]);
   await page.keyboard.press("ControlOrMeta+V");
   await expect.poll(() => engineText(page)).toBe("helloell");
 });
@@ -185,6 +224,7 @@ test("the Edit group's Cut, Copy and Paste do what the keys do, with the manifes
   const problems = await collectProblems(page);
   await allowClipboard(page, browserName);
   await recordInput(page);
+  await recordClipboardWrites(page);
   await openAndFocus(page);
   // The session manifest's commands with a shell_action, in its order (spec §14.3), as the toolbar's Edit group.
   const edit = page.getByRole("toolbar", { name: "Document tools" }).getByRole("group", { name: "Edit" });
@@ -193,6 +233,7 @@ test("the Edit group's Cut, Copy and Paste do what the keys do, with the manifes
   const from = (await sentInput(page)).length;
   await edit.getByRole("button", { name: "Copy" }).click();
   await expect(bridge(page)).toBeFocused();
+  await expect.poll(() => clipboardWrites(page)).toEqual(["written"]);
   await page.keyboard.press("End");
   // Paste has no paste event to read: it asks the browser with navigator.clipboard.read(). Chromium (with the permission) and Firefox
   // (for what the page itself copied) give the clipboard; Playwright's WebKit refuses, as Safari does unless the user confirms, and the
