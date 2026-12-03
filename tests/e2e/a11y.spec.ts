@@ -583,6 +583,17 @@ test("the mirror reads in the document's language and direction: the Arabic para
     length: element.textContent?.length ?? 0,
   });
   expect(await arabic.evaluate(lines)).toEqual({ after: [" "], length: 105 });
+  // And the break comes where the engine's second line starts: after the paragraph's first 84 code units.
+  expect(
+    await arabic.evaluate((element) =>
+      [...element.querySelectorAll("br")].map((br) => {
+        const before = document.createRange();
+        before.setStart(element, 0);
+        before.setEndBefore(br);
+        return before.toString().length;
+      }),
+    ),
+  ).toEqual([84]);
   // A paragraph of three lines has two breaks; a heading of one line has none.
   expect(await mirror.locator('[data-node-id="3"]').evaluate(lines)).toEqual({ after: [" ", " "], length: 211 });
   expect(await mirror.locator('[data-node-id="2"]').evaluate(lines)).toEqual({ after: [], length: 23 });

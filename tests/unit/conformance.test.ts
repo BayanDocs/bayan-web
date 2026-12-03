@@ -26,7 +26,7 @@ import { pagePixels, tileGrid, tileSpec } from "../../src/view/tiles.ts";
 // - keys.json: which presses the shell sends to the engine (src/input/keys.ts), with the key data that the engine resolves for each
 //   platform and runtime, which the file's engine cases hold (§14.3); the shell must be able to read the key data of every one of them;
 // - text-input.json: the input.text or input.select that the bridges send for a platform's edit of the mirrored text (src/input/edits.ts,
-//   §14.4), whose result in the engine bayan-core's tests check; tests/e2e/input.spec.ts takes the same paths through the real bridges.
+//   §14.4), whose result in the engine bayan-core's tests check; tests/e2e/text-input.spec.ts takes the same paths through the real bridges.
 // A case of these files that this test does not recognize, by its `for`, its fields, its inputs or its expectations, fails it, so that a
 // new case cannot pass unnoticed (§15); cases for the engine, the bindings and the desktop shell are recognized and left to them. A vector
 // file of the package that this test does not run fails it too, so that a new area cannot pass unnoticed either.
