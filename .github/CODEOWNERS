@@ -87,6 +87,9 @@
 # Of the Ubuntu packages: that the lock is well formed, that the Ubuntu job runs in the lock's base image, that no workflow runs apt or names a snapshot date, and that APT_PACKAGES and APT_SNAPSHOT of dev-setup.sh match the lock (ubuntu-packages-lock.test.ts); and that ubuntu-packages.sh checks every file it fetches, refuses what it must and installs exactly what the lock lists (ubuntu-packages-script.test.ts).
 /tests/unit/ubuntu-packages-lock.test.ts @Gabrielc1925
 /tests/unit/ubuntu-packages-script.test.ts @Gabrielc1925
+# Of the artifacts that jobs hand each other (FU-36): that every download in every workflow goes by the ID that the upload of a job it needs reported, never by a name, and that the job checks the ID first (workflow-artifacts.test.ts); and the reader of the workflows that this test and ubuntu-packages-lock.test.ts share, whose misreading could make both pass unchecked (workflows.ts).
+/tests/unit/workflow-artifacts.test.ts @Gabrielc1925
+/tests/unit/workflows.ts @Gabrielc1925
 # The end-to-end tests whose subject is one of these mechanisms, in three browsers: security.spec.ts (every security header on every resource of the build, no inline script, and scripts refused without their integrity hash or with changed bytes), engine.spec.ts (the engine's worker starts through the one Trusted Types policy, which refuses every other address, no second policy can be created, and the worker host gets the module's hash), protocol.spec.ts (a refused hello and messages that break the protocol end the engine's use), smoke.spec.ts (the only runtime check of cross-origin isolation, window.crossOriginIsolated, and the check that the whole app, engine included, loads with no Content Security Policy or Trusted Types violation) and licenses.spec.ts (the notices name every bundled package with its licence text).
 /tests/e2e/security.spec.ts @Gabrielc1925
 /tests/e2e/engine.spec.ts @Gabrielc1925

@@ -18,13 +18,32 @@
 // for the "pnpm verify" jobs come from their matrix. Each check is also tested on a broken example, so that a check that can no longer fail
 // is noticed. The files are read as text.
 
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  checkNames,
+  defaultShell,
+  envFromExpression,
+  firstStep,
+  guardContinuesOnError,
+  guardHasIf,
+  guardHasShell,
+  guardShapeProblems,
+  indentOf,
+  jobBodies,
+  jobContinuesOnError,
+  jobNeeds,
+  keyOf,
+  shellVariableSet,
+  skippedWhenNeedsFail,
+  stripComment,
+  workflows,
+} from "./workflows.ts";
 
 const root = join(import.meta.dirname, "../..");
 const lockFile = join(root, "deps/ubuntu-packages.lock");
-const workflowFolder = join(root, ".github/workflows");
 const devSetupFile = join(root, "scripts/dev-setup.sh");
 const installCommand = "scripts/ubuntu-packages.sh install";
 
@@ -157,51 +176,6 @@ function lockProblems(lock: Lock): string[] {
   return problems;
 }
 
-/** A YAML scalar without its trailing comment and quotes (enough for the plain values these workflows use). */
-function stripComment(value: string): string {
-  return value
-    .replace(/\s+#.*$/, "")
-    .trim()
-    .replace(/^['"]+|['"]+$/g, "");
-}
-
-const indentOf = (line: string): number => line.length - line.trimStart().length;
-
-/** A line that is a key of a mapping, possibly the first key of a list item: its indent (of the key), its name and its value. */
-function keyOf(line: string): { indent: number; key: string; value: string } | undefined {
-  const match = /^(\s*)(- )?([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line);
-  if (match === null) return undefined;
-  const [, spaces = "", dash = "", key = "", value = ""] = match;
-  return { indent: spaces.length + dash.length, key, value: stripComment(value) };
-}
-
-/** The jobs of a workflow, each with the lines of its body; blank lines and comment lines are left out. */
-function jobBodies(workflow: string): Map<string, string[]> {
-  const jobs = new Map<string, string[]>();
-  let inJobs = false;
-  let jobIndent: number | undefined;
-  let current: string[] | undefined;
-  for (const line of workflow.split("\n")) {
-    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
-    const indent = indentOf(line);
-    if (indent === 0) {
-      inJobs = line.trimEnd() === "jobs:";
-      current = undefined;
-      continue;
-    }
-    if (!inJobs) continue;
-    jobIndent ??= indent;
-    if (indent === jobIndent) {
-      const job = keyOf(line);
-      current = job === undefined ? undefined : [];
-      if (job !== undefined && current !== undefined) jobs.set(job.key, current);
-      continue;
-    }
-    current?.push(line);
-  }
-  return jobs;
-}
-
 /** The value of the `image:` key of the mapping that starts below line `index`, whose key is indented by `keyIndent`. */
 function mappingImage(body: string[], index: number, keyIndent: number): string[] {
   for (const line of body.slice(index + 1)) {
@@ -243,12 +217,16 @@ function installingJobs(workflow: string): Map<string, string[] | null> {
   return result;
 }
 
-/** actions/cache, or its restore or save action, in a step's `uses:`. */
-const cacheAction = /^(?:-\s+)?uses:\s*actions\/cache(?:\/restore|\/save)?@/;
+/**
+ * actions/cache, or its restore or save action, named in any letter case: GitHub finds an action's owner and repository whatever their
+ * letter case, and a job counts as one that restores or saves a cache when any line of it but a comment names the action, in a `uses:`
+ * written in any way (quoted, or as a block scalar) or anywhere else (FU-36).
+ */
+const cacheAction = /\bactions\/cache\b/i;
 
 /** The jobs of a workflow that restore or save a cache with actions/cache, each with the lines of its body. */
 function cacheJobs(workflow: string): Map<string, string[]> {
-  return new Map([...jobBodies(workflow)].filter(([, body]) => body.some((line) => cacheAction.test(line.trim()))));
+  return new Map([...jobBodies(workflow)].filter(([, body]) => body.some((line) => cacheAction.test(line))));
 }
 
 /** The lines of a job's permissions that let its token write: a scope set to write, or write-all for every scope. */
@@ -286,118 +264,13 @@ const requiredChecks: ReadonlySet<string> = new Set([
   "CodeQL (python)",
 ]);
 
-/** The lines below line `index` that are indented deeper than its key: the value of a key whose value is a mapping or a list. */
-function linesBelow(lines: string[], index: number): string[] {
-  const keyIndent = keyOf(lines[index] ?? "")?.indent ?? indentOf(lines[index] ?? "");
-  const end = lines.findIndex((line, lineIndex) => lineIndex > index && indentOf(line) <= keyIndent);
-  return lines.slice(index + 1, end < 0 ? lines.length : end);
-}
-
-/** The keys of a job's own mapping, each with the index of its line in the body and its value without comment or quotes. */
-function jobKeys(body: string[]): Map<string, { index: number; value: string }> {
-  const keys = new Map<string, { index: number; value: string }>();
-  body.forEach((line, index) => {
-    const entry = keyOf(line);
-    if (entry !== undefined && indentOf(line) === indentOf(body[0] ?? "") && !keys.has(entry.key))
-      keys.set(entry.key, { index, value: entry.value });
-  });
-  return keys;
-}
-
-/** The items of a list, as `[a, b]` on the key's line (`value`) or as lines `- a` below it (`below`), each without comment or quotes. */
-function listItems(value: string, below: string[]): string[] {
-  if (value.startsWith("["))
-    return value
-      .replace(/^\[|\]$/g, "")
-      .split(",")
-      .map(stripComment)
-      .filter(Boolean);
-  if (value !== "") return [value];
-  const itemIndent = indentOf(below[0] ?? "");
-  return below
-    .filter((line) => indentOf(line) === itemIndent && line.trimStart().startsWith("- "))
-    .map((line) => stripComment(line.trimStart().slice(2)));
-}
-
-/** The jobs that a job needs: `needs: <job>`, `needs: [<job>, ...]` or a list below `needs:`. */
-function jobNeeds(body: string[]): string[] {
-  const needs = jobKeys(body).get("needs");
-  return needs === undefined ? [] : listItems(needs.value, linesBelow(body, needs.index));
-}
-
-/** The lines of a job's matrix (below `strategy:` and its `matrix:`), or null when the job has none. */
-function matrixLines(body: string[]): string[] | null {
-  const strategy = jobKeys(body).get("strategy");
-  if (strategy === undefined) return null;
-  const lines = linesBelow(body, strategy.index);
-  const index = lines.findIndex((line) => indentOf(line) === indentOf(lines[0] ?? "") && keyOf(line)?.key === "matrix");
-  return index < 0 ? null : linesBelow(lines, index);
-}
-
-/**
- * Every value that a job's matrix gives `key`, in its own list (`key: [a, b]` or a list below `key:`) and in its `include` entries. It
- * reads more values than runs may have (an `exclude` entry, for example, is read as more values), which only makes the checks that use
- * them stricter. Throws for a value from an expression, which a reader of the text cannot know.
- */
-function matrixValues(job: string, body: string[], key: string): string[] {
-  const lines = matrixLines(body) ?? [];
-  const values = new Set<string>();
-  lines.forEach((line, index) => {
-    const entry = keyOf(line);
-    if (entry?.key !== key) return;
-    if (entry.value.startsWith("${{"))
-      throw new Error(`job ${job}: its matrix gives ${key} the value of an expression`);
-    for (const value of listItems(entry.value, linesBelow(lines, index))) values.add(value);
-  });
-  return [...values];
-}
-
-/**
- * The names under which GitHub reports a job's runs, which are the names that a ruleset requires: its `name:` (or its key, without one),
- * with each `${{ matrix.<key> }}` replaced by every value that the job's matrix gives that key. Throws for a name with any other
- * expression, and for a job with a matrix whose name uses none of its values (GitHub then adds each run's values in parentheses), which
- * this reader does not model, so that a job it cannot name fails the test instead of passing unchecked.
- */
-function checkNames(job: string, body: string[]): string[] {
-  const name = jobKeys(body).get("name")?.value ?? job;
-  const expressions = [...name.matchAll(/\$\{\{(.*?)\}\}/g)];
-  if (expressions.length === 0 && matrixLines(body) !== null)
-    throw new Error(`job ${job} has a matrix, but its name ${name} uses none of its values`);
-  let names = [name];
-  for (const [expression, inner = ""] of expressions) {
-    const key = /^\s*matrix\.([A-Za-z0-9_-]+)\s*$/.exec(inner)?.[1];
-    if (key === undefined)
-      throw new Error(`job ${job}: its name ${name} has an expression other than a value of its matrix`);
-    const values = matrixValues(job, body, key);
-    if (values.length === 0) throw new Error(`job ${job}: its name uses matrix.${key}, which its matrix does not give`);
-    names = names.flatMap((partial) => values.map((value) => partial.replace(expression, () => value)));
-  }
-  return names;
-}
-
-/** The lines of a job's first step: the first list item below `steps:`, up to the next item. */
-function firstStep(body: string[]): string[] {
-  const steps = jobKeys(body).get("steps");
-  if (steps === undefined) return [];
-  const lines = linesBelow(body, steps.index);
-  const itemIndent = indentOf(lines[0] ?? "");
-  const next = lines.findIndex(
-    (line, index) => index > 0 && indentOf(line) === itemIndent && line.trimStart().startsWith("-"),
-  );
-  return lines.slice(0, next < 0 ? lines.length : next);
-}
-
-/** `if: ${{ !cancelled() }}`, with or without the expression's braces, in any spacing. */
-const notCancelled = /^(?:\$\{\{\s*!\s*cancelled\(\s*\)\s*\}\}|!\s*cancelled\(\s*\))$/;
-const skippedWhenNeedsFail = `it does not run with if: \${{ !cancelled() }}, so GitHub skips it when a job it needs failed`;
-
 /**
  * What keeps a job that needs the job `needed` from failing when that job failed: GitHub skips a job whose needs failed, unless the job
- * runs with `if: ${{ !cancelled() }}`, and the job's first step must then fail unless `needed` succeeded, before anything else runs.
+ * runs with `if: ${{ !cancelled() }}`, and the job's first step must then fail unless `needed` succeeded, before anything else runs, with
+ * nothing that can skip it, let the job go on after it failed or make it run something else than its script (guardShapeProblems).
  */
-function guardProblems(body: string[], needed: string): string[] {
-  const problems: string[] = [];
-  if (!notCancelled.test(jobKeys(body).get("if")?.value ?? "")) problems.push(skippedWhenNeedsFail);
+function guardProblems(workflow: string, body: string[], needed: string): string[] {
+  const problems = guardShapeProblems(workflow, body);
   const step = firstStep(body);
   const result = new RegExp(`^\\$\\{\\{\\s*needs\\.${needed.replace(/[^A-Za-z0-9_]/g, "\\$&")}\\.result\\s*\\}\\}$`);
   const variables = step.flatMap((line) => {
@@ -426,7 +299,7 @@ function unguardedRequiredJobs(workflow: string, required: ReadonlySet<string>):
   for (const [job, body] of bodies) {
     const onTheWay = (needs.get(job) ?? []).filter((needed) => reachesTheCache(needed, new Set([job])));
     if (onTheWay.length === 0 || !checkNames(job, body).some((name) => required.has(name))) continue;
-    const problems = onTheWay.flatMap((needed) => guardProblems(body, needed));
+    const problems = onTheWay.flatMap((needed) => guardProblems(workflow, body, needed));
     result.set(job, problems);
   }
   return result;
@@ -442,11 +315,6 @@ function aptLines(workflow: string): string[] {
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("#") && aptCommand.test(stripComment(line)))
     .map((line) => line.trim());
-}
-
-function workflows(): Map<string, string> {
-  const names = readdirSync(workflowFolder).filter((name) => name.endsWith(".yml"));
-  return new Map(names.sort().map((name) => [name, readFileSync(join(workflowFolder, name), "utf8")]));
 }
 
 /** What is wrong with scripts/dev-setup.sh's apt pins (APT_PACKAGES and APT_SNAPSHOT) against the lock. */
@@ -646,6 +514,19 @@ jobs:
     steps:
       # uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 is only mentioned here
       - run: sh scripts/ubuntu-packages.sh install deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
+  spelled:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: Actions/Cache/Restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0, which GitHub finds in any letter case
+  quoted:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+  folded:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: >-
+          actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
 `;
 
 const exampleGuardWorkflow = `name: Example
@@ -720,6 +601,90 @@ jobs:
     steps:
       - env:
           RESULT: \${{ needs.other.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  step-if:
+    name: Step if
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - if: \${{ github.event_name == 'push' }}
+        env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  step-continues:
+    name: Step continues
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Stop unless the files were fetched
+        continue-on-error: true
+        env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  job-continues:
+    name: Job continues
+    needs: files
+    if: \${{ !cancelled() }}
+    continue-on-error: \${{ github.event_name != 'push' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  step-shell:
+    name: Step shell
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - shell: true {0}
+        env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  job-shell:
+    name: Job shell
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: true {0}
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  bash-env:
+    name: Bash env
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    env:
+      BASH_ENV: /etc/hostname
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  shellopts:
+    name: Shellopts
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          SHELLOPTS: noexec
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  env-expression:
+    name: Env expression
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    env: \${{ fromJSON(vars.ENVIRONMENT) }}
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
         run: if [ "$RESULT" != success ]; then exit 1; fi
   not-required:
     name: Not required
@@ -909,17 +874,24 @@ describe("the checks of the lock themselves, on broken examples", () => {
 
   it("find a job that installs the lock and unpacks a cache, or unpacks one in a container or with write access", () => {
     const jobs = cacheJobs(exampleCacheWorkflow);
-    expect([...jobs.keys()].sort()).toEqual(["both", "files", "writer"]);
+    // "installer" names actions/cache only in a comment; "spelled", "quoted" and "folded" name it in a uses: written otherwise (FU-36).
+    expect([...jobs.keys()].sort()).toEqual(["both", "files", "folded", "quoted", "spelled", "writer"]);
     expect([...installingJobs(exampleCacheWorkflow).keys()].filter((job) => jobs.has(job))).toEqual(["both"]);
     expect(Object.fromEntries([...jobs].map(([job, body]) => [job, containerImages(body)]))).toEqual({
       files: null,
       both: [otherImage],
       writer: null,
+      spelled: null,
+      quoted: null,
+      folded: null,
     });
     expect(Object.fromEntries([...jobs].map(([job, body]) => [job, writePermissions(body)]))).toEqual({
       files: [],
       both: ["permissions: write-all"],
       writer: ["actions: write # for example to delete caches"],
+      spelled: [],
+      quoted: [],
+      folded: [],
     });
   });
 
@@ -932,6 +904,14 @@ describe("the checks of the lock themselves, on broken examples", () => {
         "Always",
         "Late",
         "Wrong job",
+        "Step if",
+        "Step continues",
+        "Job continues",
+        "Step shell",
+        "Job shell",
+        "Bash env",
+        "Shellopts",
+        "Env expression",
         "Upload",
         "Upload skipped",
         "Upload far guard",
@@ -951,6 +931,16 @@ describe("the checks of the lock themselves, on broken examples", () => {
       always: [skipped],
       late: ["its first step does not stop the job unless files succeeded"],
       "wrong-job": ["its first step does not stop the job unless files succeeded"],
+      // A guard that keeps its text but can be skipped, let the job or the run go on after it failed, or run something else than its
+      // script (FU-36).
+      "step-if": [guardHasIf],
+      "step-continues": [guardContinuesOnError],
+      "job-continues": [jobContinuesOnError],
+      "step-shell": [guardHasShell],
+      "job-shell": [defaultShell("the job")],
+      "bash-env": [shellVariableSet("BASH_ENV")],
+      shellopts: [shellVariableSet("SHELLOPTS")],
+      "env-expression": [envFromExpression],
       // Through another job: the guard belongs on the job needed directly on the way.
       upload: [],
       "upload-skipped": [skipped],
@@ -965,6 +955,48 @@ describe("the checks of the lock themselves, on broken examples", () => {
     expect(names("matrix-other")).toEqual(["Matrix other (ubuntu-24.04)"]);
     expect(names("files")).toEqual(["files"]); // a job without a name is reported under its key
     expect(jobNeeds(bodies.get("listed") ?? [])).toEqual(["other", "files"]);
+  });
+
+  it("find a guard that a setting of its workflow can make run something else than its script", () => {
+    // A guarded required job, after the workflow's own settings.
+    const workflow = (settings: string): string => `name: Example
+${settings}jobs:
+  files:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  guarded:
+    name: Guarded
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+`;
+    const cases: Array<[string, string[]]> = [
+      ["env:\n  OTHER: value\ndefaults:\n  run:\n    working-directory: src\n", []],
+      ["defaults:\n  run:\n    shell: true {0}\n", [defaultShell("the workflow")]],
+      ["env:\n  BASH_ENV: /etc/hostname\n", [shellVariableSet("BASH_ENV")]],
+      ["env:\n  SHELLOPTS: noexec\n", [shellVariableSet("SHELLOPTS")]],
+      [`env: $${"{{"} fromJSON(vars.ENVIRONMENT) }}\n`, [envFromExpression]],
+    ];
+    for (const [settings, expected] of cases)
+      expect(Object.fromEntries(unguardedRequiredJobs(workflow(settings), new Set(["Guarded"]))), settings).toEqual({
+        guarded: expected,
+      });
+  });
+
+  it("read the workflows named *.yaml as well as *.yml, which GitHub runs too", () => {
+    const folder = mkdtempSync(join(tmpdir(), "workflows-"));
+    try {
+      for (const name of ["ci.yml", "codeql.yaml", "Other.YML", "notes.txt", "settings.json"])
+        writeFileSync(join(folder, name), `name: ${name}\n`);
+      expect([...workflows(folder).keys()]).toEqual(["Other.YML", "ci.yml", "codeql.yaml"]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("refuse to name a job whose name this reader cannot tell, instead of passing it unchecked", () => {
