@@ -157,7 +157,42 @@ export function firstStep(body: string[]): string[] {
 /** `if: ${{ !cancelled() }}`, with or without the expression's braces, in any spacing. */
 export const notCancelled = /^(?:\$\{\{\s*!\s*cancelled\(\s*\)\s*\}\}|!\s*cancelled\(\s*\))$/;
 
-export function workflows(): Map<string, string> {
-  const names = readdirSync(workflowFolder).filter((name) => name.endsWith(".yml"));
-  return new Map(names.sort().map((name) => [name, readFileSync(join(workflowFolder, name), "utf8")]));
+/** A step's own keys (name, id, if, uses, with, env, run, ...), each with the index of its line in the step and its value. */
+export function stepKeys(step: string[]): Map<string, { index: number; value: string }> {
+  const keyIndent = keyOf(step[0] ?? "")?.indent;
+  const keys = new Map<string, { index: number; value: string }>();
+  step.forEach((line, index) => {
+    const entry = keyOf(line);
+    if (entry !== undefined && entry.indent === keyIndent && !keys.has(entry.key))
+      keys.set(entry.key, { index, value: entry.value });
+  });
+  return keys;
+}
+
+export const skippedWhenNeedsFail = `it does not run with if: \${{ !cancelled() }}, so GitHub skips it when a job it needs failed`;
+export const jobContinuesOnError = "it has continue-on-error:, with which a run can pass although the job failed";
+export const guardHasIf = "its first step has an if: of its own, which can skip it";
+export const guardContinuesOnError =
+  "its first step has continue-on-error:, with which the job goes on after the step failed";
+
+/**
+ * What keeps a job's first step, its guard, from failing the job when a job it needs failed: GitHub skips a job whose needs failed,
+ * unless the job runs with `if: ${{ !cancelled() }}`; a job with `continue-on-error:` can let its run pass although it failed; and a
+ * first step with an `if:` of its own can be skipped, or with `continue-on-error:` let the job go on after it failed.
+ */
+export function guardShapeProblems(body: string[]): string[] {
+  const problems: string[] = [];
+  const keys = jobKeys(body);
+  if (!notCancelled.test(keys.get("if")?.value ?? "")) problems.push(skippedWhenNeedsFail);
+  if (keys.has("continue-on-error")) problems.push(jobContinuesOnError);
+  const step = stepKeys(firstStep(body));
+  if (step.has("if")) problems.push(guardHasIf);
+  if (step.has("continue-on-error")) problems.push(guardContinuesOnError);
+  return problems;
+}
+
+/** The workflows in `folder` (by default .github/workflows), by file name: GitHub runs those named *.yml and *.yaml. */
+export function workflows(folder = workflowFolder): Map<string, string> {
+  const names = readdirSync(folder).filter((name) => /\.ya?ml$/i.test(name));
+  return new Map(names.sort().map((name) => [name, readFileSync(join(folder, name), "utf8")]));
 }

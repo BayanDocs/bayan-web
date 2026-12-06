@@ -18,18 +18,22 @@
 // for the "pnpm verify" jobs come from their matrix. Each check is also tested on a broken example, so that a check that can no longer fail
 // is noticed. The files are read as text.
 
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   checkNames,
   firstStep,
+  guardContinuesOnError,
+  guardHasIf,
+  guardShapeProblems,
   indentOf,
   jobBodies,
-  jobKeys,
+  jobContinuesOnError,
   jobNeeds,
   keyOf,
-  notCancelled,
+  skippedWhenNeedsFail,
   stripComment,
   workflows,
 } from "./workflows.ts";
@@ -252,15 +256,13 @@ const requiredChecks: ReadonlySet<string> = new Set([
   "CodeQL (python)",
 ]);
 
-const skippedWhenNeedsFail = `it does not run with if: \${{ !cancelled() }}, so GitHub skips it when a job it needs failed`;
-
 /**
  * What keeps a job that needs the job `needed` from failing when that job failed: GitHub skips a job whose needs failed, unless the job
- * runs with `if: ${{ !cancelled() }}`, and the job's first step must then fail unless `needed` succeeded, before anything else runs.
+ * runs with `if: ${{ !cancelled() }}`, and the job's first step must then fail unless `needed` succeeded, before anything else runs, with
+ * neither an `if:` nor a `continue-on-error:` of its own, in a job without `continue-on-error:` (guardShapeProblems).
  */
 function guardProblems(body: string[], needed: string): string[] {
-  const problems: string[] = [];
-  if (!notCancelled.test(jobKeys(body).get("if")?.value ?? "")) problems.push(skippedWhenNeedsFail);
+  const problems = guardShapeProblems(body);
   const step = firstStep(body);
   const result = new RegExp(`^\\$\\{\\{\\s*needs\\.${needed.replace(/[^A-Za-z0-9_]/g, "\\$&")}\\.result\\s*\\}\\}$`);
   const variables = step.flatMap((line) => {
@@ -579,6 +581,37 @@ jobs:
       - env:
           RESULT: \${{ needs.other.result }}
         run: if [ "$RESULT" != success ]; then exit 1; fi
+  step-if:
+    name: Step if
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - if: \${{ github.event_name == 'push' }}
+        env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  step-continues:
+    name: Step continues
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Stop unless the files were fetched
+        continue-on-error: true
+        env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  job-continues:
+    name: Job continues
+    needs: files
+    if: \${{ !cancelled() }}
+    continue-on-error: \${{ github.event_name != 'push' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
   not-required:
     name: Not required
     needs: files
@@ -790,6 +823,9 @@ describe("the checks of the lock themselves, on broken examples", () => {
         "Always",
         "Late",
         "Wrong job",
+        "Step if",
+        "Step continues",
+        "Job continues",
         "Upload",
         "Upload skipped",
         "Upload far guard",
@@ -809,6 +845,10 @@ describe("the checks of the lock themselves, on broken examples", () => {
       always: [skipped],
       late: ["its first step does not stop the job unless files succeeded"],
       "wrong-job": ["its first step does not stop the job unless files succeeded"],
+      // A guard that keeps its text but can be skipped, or let the job or the run go on after it failed (FU-36).
+      "step-if": [guardHasIf],
+      "step-continues": [guardContinuesOnError],
+      "job-continues": [jobContinuesOnError],
       // Through another job: the guard belongs on the job needed directly on the way.
       upload: [],
       "upload-skipped": [skipped],
@@ -823,6 +863,17 @@ describe("the checks of the lock themselves, on broken examples", () => {
     expect(names("matrix-other")).toEqual(["Matrix other (ubuntu-24.04)"]);
     expect(names("files")).toEqual(["files"]); // a job without a name is reported under its key
     expect(jobNeeds(bodies.get("listed") ?? [])).toEqual(["other", "files"]);
+  });
+
+  it("read the workflows named *.yaml as well as *.yml, which GitHub runs too", () => {
+    const folder = mkdtempSync(join(tmpdir(), "workflows-"));
+    try {
+      for (const name of ["ci.yml", "codeql.yaml", "Other.YML", "notes.txt", "settings.json"])
+        writeFileSync(join(folder, name), `name: ${name}\n`);
+      expect([...workflows(folder).keys()]).toEqual(["Other.YML", "ci.yml", "codeql.yaml"]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("refuse to name a job whose name this reader cannot tell, instead of passing it unchecked", () => {
