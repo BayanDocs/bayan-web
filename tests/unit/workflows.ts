@@ -196,3 +196,44 @@ export function workflows(folder = workflowFolder): Map<string, string> {
   const names = readdirSync(folder).filter((name) => /\.ya?ml$/i.test(name));
   return new Map(names.sort().map((name) => [name, readFileSync(join(folder, name), "utf8")]));
 }
+
+/** The steps of a job: each list item below `steps:`, with its lines. */
+export function jobSteps(body: string[]): string[][] {
+  const steps = jobKeys(body).get("steps");
+  if (steps === undefined) return [];
+  const lines = linesBelow(body, steps.index);
+  const itemIndent = indentOf(lines[0] ?? "");
+  const result: string[][] = [];
+  for (const line of lines) {
+    if (indentOf(line) === itemIndent && line.trimStart().startsWith("-")) result.push([line]);
+    else result[result.length - 1]?.push(line);
+  }
+  return result;
+}
+
+/** The keys and values of the mapping below the key on line `index` (a job's outputs:, a step's with: or env:), without comment or quotes. */
+export function mappingBelow(lines: string[], index: number): Map<string, string> {
+  const below = linesBelow(lines, index);
+  const keyIndent = indentOf(below[0] ?? "");
+  const mapping = new Map<string, string>();
+  for (const line of below) {
+    const entry = keyOf(line);
+    if (entry !== undefined && indentOf(line) === keyIndent && !mapping.has(entry.key))
+      mapping.set(entry.key, entry.value);
+  }
+  return mapping;
+}
+
+/** The mapping below the step's own key `key` (with: or env:), empty when the step has none. */
+export function stepMapping(step: string[], key: string): Map<string, string> {
+  const entry = stepKeys(step).get(key);
+  return entry === undefined ? new Map() : mappingBelow(step, entry.index);
+}
+
+/** A step's script: the value of its run: key, or the lines of the block below it, each trimmed; comment lines are left out. */
+export function stepScript(step: string[]): string[] {
+  const run = stepKeys(step).get("run");
+  if (run === undefined) return [];
+  if (!/^[|>][-+]?$/.test(run.value)) return [run.value];
+  return linesBelow(step, run.index).map((line) => line.trim());
+}

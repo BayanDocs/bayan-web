@@ -7,7 +7,8 @@
 # the lock lists from the job "Ubuntu package files" (FU-31), which runs without the container, may only read the repository and installs
 # nothing: scripts/ubuntu-packages.sh puts each file into a folder, from the cache or else from the snapshot of Ubuntu's archive, Launchpad
 # or the live archive, checked against the lock's size and SHA-256; only runs on main save the folder in the cache (actions/cache); and the
-# job hands the checked files, and nothing else, to the verify job as a workflow artifact kept for a day. The Ubuntu entry checks every
+# job hands the checked files, and nothing else, to the verify job as a workflow artifact kept for a day, which the verify job downloads by
+# the ID that its upload reported, never by its name (FU-36), as it does the engine package. The Ubuntu entry checks every
 # file again against the lock of its own checkout, and only then installs them with dpkg, in apt's recorded order, without apt and without
 # network; scripts/dev-setup.sh then finds every library installed and runs no apt. So the cache is unpacked only where nothing is
 # installed, and no file that does not match the lock reaches dpkg. The job "Ubuntu packages lock" (ubuntu-packages.yml) checks the lock
@@ -43,6 +44,10 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read # to check out this repository; bayan-core is public and is fetched without credentials
+    # The ID that the artifact service gave the uploaded package. The verify job downloads the package by this ID, never by its name, so
+    # that an artifact that another job of the run uploaded under the same name is not taken instead (FU-36).
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (2026-07-17)
@@ -57,6 +62,7 @@ jobs:
           /bin/bash scripts/engine-package.sh
 
       - name: Upload the engine package
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-package
@@ -80,6 +86,9 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read # to check out this repository: the lock and scripts/ubuntu-packages.sh
+    # The ID of the uploaded artifact, by which the verify job downloads it (FU-36), as for the engine package.
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (2026-07-17)
@@ -105,6 +114,7 @@ jobs:
 
       # The folder holds nothing but the package files that fetch checked; they are compressed already, so they are not compressed again.
       - name: Hand the checked files to the verify job, as an artifact kept for a day
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ubuntu-packages
@@ -141,18 +151,36 @@ jobs:
     permissions:
       contents: read
     steps:
+      # The downloads below find each artifact by the ID that its upload reported. download-artifact downloads every artifact of the run
+      # when it is given an empty ID, so this step also stops the job unless each ID it needs is a number.
       - name: Stop unless the engine package was built and, for Ubuntu, the Ubuntu package files were fetched and checked
         env:
           ENGINE: ${{ needs.engine.result }}
+          ENGINE_PACKAGE_ID: ${{ needs.engine.outputs.artifact-id }}
           UBUNTU_PACKAGES: ${{ needs.ubuntu-packages.result }}
+          UBUNTU_PACKAGES_ID: ${{ needs.ubuntu-packages.outputs.artifact-id }}
         run: |
           if [ "$ENGINE" != success ]; then
             echo "::error::The job \"Engine package (bayan-core.pin)\" did not succeed (its result is $ENGINE), so there is no engine package to test."
             exit 1
           fi
-          if [ "$RUNNER_OS" = Linux ] && [ "$UBUNTU_PACKAGES" != success ]; then
-            echo "::error::The job \"Ubuntu package files\" did not succeed (its result is $UBUNTU_PACKAGES), so there are no package files to install."
-            exit 1
+          case "$ENGINE_PACKAGE_ID" in
+            '' | 0* | *[!0-9]*)
+              echo "::error::The job \"Engine package (bayan-core.pin)\" reported no artifact ID for the engine package."
+              exit 1
+              ;;
+          esac
+          if [ "$RUNNER_OS" = Linux ]; then
+            if [ "$UBUNTU_PACKAGES" != success ]; then
+              echo "::error::The job \"Ubuntu package files\" did not succeed (its result is $UBUNTU_PACKAGES), so there are no package files to install."
+              exit 1
+            fi
+            case "$UBUNTU_PACKAGES_ID" in
+              '' | 0* | *[!0-9]*)
+                echo "::error::The job \"Ubuntu package files\" reported no artifact ID for the package files."
+                exit 1
+                ;;
+            esac
           fi
 
       - name: Check out the repository
@@ -160,21 +188,23 @@ jobs:
         with:
           persist-credentials: false
 
-      # The package the engine job built in this run; `pnpm verify` checks that it was built from the commit in bayan-core.pin.
+      # The package the engine job built in this run, by the ID that its upload reported, never by its name (FU-36): a later upload under
+      # the same name, by another job of the run, makes the download fail instead of being taken. `pnpm verify` checks that the package was
+      # built from the commit in bayan-core.pin.
       - name: Download the engine package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: engine-package
+          artifact-ids: ${{ needs.engine.outputs.artifact-id }}
           path: engine-package
 
       # Ubuntu only (the container): the Ubuntu packages of deps/ubuntu-packages.lock, which include the browsers' libraries, from the files
-      # that the job "Ubuntu package files" fetched and checked. download-artifact checks the artifact against the digest recorded when it
-      # was uploaded, and writes nothing outside the folder.
+      # that the job "Ubuntu package files" fetched and checked, by the ID that its upload reported. download-artifact checks the artifact
+      # against the digest recorded when it was uploaded, and writes nothing outside the folder.
       - name: Download the Ubuntu package files that the job "Ubuntu package files" fetched and checked
         if: ${{ runner.os == 'Linux' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ubuntu-packages
+          artifact-ids: ${{ needs.ubuntu-packages.outputs.artifact-id }}
           path: ${{ runner.temp }}/ubuntu-packages
 
       - name: Check every file again against this checkout's deps/ubuntu-packages.lock, then install the packages with dpkg, in apt's recorded order, without apt and without network
