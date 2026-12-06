@@ -118,9 +118,7 @@ jobs:
     permissions:
       contents: read # check out the repository, which the upload uses to match the results to its files
       security-events: write # upload the results to code scanning
-    defaults:
-      run:
-        shell: bash
+    # No defaults: run: shell: in this job: its first step runs in GitHub's default shell (bash -e), so that nothing set here can make it run something else than its script (FU-36; .github/supply-chain/test_shared_workflows.py).
     steps:
       # The analysis of this language recorded its two outputs only if it succeeded. download-artifact downloads every artifact of the run when it is given an empty ID, so this step also stops the job unless the ID is a number.
       - name: Stop unless the analysis of this language succeeded

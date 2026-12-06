@@ -149,7 +149,7 @@ jobs:
     container: ${{ matrix.container || '' }}
     timeout-minutes: 45
     permissions:
-      contents: read
+      contents: read # check out the repository; the downloads of this run's artifacts need no permission of the token
     steps:
       # The downloads below find each artifact by the ID that its upload reported. download-artifact downloads every artifact of the run
       # when it is given an empty ID, so this step also stops the job unless each ID it needs is a number.
