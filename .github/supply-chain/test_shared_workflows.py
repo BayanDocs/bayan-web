@@ -4,14 +4,17 @@
 # What they check, in this repository's copies of the two workflows:
 #   - Every github/codeql-action/init step turns off every cache that the pinned action restores or saves (trap-caching: false and dependency-caching: false in its with:, CODEQL_OVERLAY_DATABASE_MODE: none in its env:), so that no cache entry, which a job of an earlier run on main could have planted, reaches an analysis, and no analysis saves one. Check the list again whenever the pin of github/codeql-action moves (the docs repository's developer/dependency-update-runbook.md).
 #   - Every actions/download-artifact step downloads by the ID that the upload of a job it needs reported (artifact-ids, from that job's output, which passes on the artifact-id output of an actions/upload-artifact step), never by a name or a pattern, and not from another run or repository, because a later upload in the same run, by any job, can put another artifact under a name. A matrix job's runs share one set of outputs, so a matrix job passes each run's ID in an output of its own, which only the run of that matrix value sets. download-artifact downloads every artifact of the run when it is given an empty ID, so the job's first step stops it unless the ID is a number.
-#   - In codeql.yml, every github/codeql-action/upload-sarif step uploads only a file that the step just before it checked (sha256sum --check --strict) against the SHA-256 that the job it needs recorded, in the step just before that job uploaded the file as an artifact; the job's first step stops it unless that SHA-256 is well formed; and the job, a required check, runs even when its analysis failed (if: ${{ !cancelled() }}), with neither the job nor its first step able to go on after a failure (no continue-on-error:, no if: on the first step).
-# The workflows are read as text by a small reader of the plain layout that these workflows use, not by a YAML library (the checks use Python's standard library only); a workflow that it cannot read fails the tests. Each rule is also tested on broken examples.
+#   - In codeql.yml, every github/codeql-action/upload-sarif step uploads only a file that the step just before it checked (sha256sum --check --strict) against the SHA-256 that the job it needs recorded, in the step just before that job uploaded the file as an artifact; the job's first step stops it unless that SHA-256 is well formed; and the job, a required check, runs even when its analysis failed (if: ${{ !cancelled() }}).
+#   - Nothing can skip the first step of a job that downloads an artifact or uploads a SARIF file, its guard, or let the job go on after it failed, or make it run something else than its script: no if: or continue-on-error: on it, no continue-on-error: on the job, no shell: on it, no defaults: run: shell: of the job or the workflow, and no BASH_ENV or SHELLOPTS in an env: that reaches it (bash runs the file that BASH_ENV names before the script, and SHELLOPTS=noexec makes it read the script without running it).
+# GitHub finds an action's owner and repository whatever their letter case, so the rules recognise these actions in any letter case and with any ref, and fail on a ref that is not a full commit SHA.
+# The workflows are read as text by a small reader of the plain layout that these workflows use, not by a YAML library (the checks use Python's standard library only); a workflow that it cannot read fails the tests, and so does any character that YAML parsers may read as a line break or that does not show (every control character but the line feed, every format character, the line and paragraph separators, every space but ASCII's). Each rule is also tested on broken examples.
 #
 # Needs Python 3.9 or later, nothing else. This folder is identical in all five BayanDocs repositories: change it in all of them together.
 
 from __future__ import annotations
 
 import re
+import unicodedata
 import unittest
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -21,15 +24,24 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 SHARED = ("codeql.yml", "scorecard.yml")
 SARIF_CHECKED = "codeql.yml"
 
-CODEQL_INIT = re.compile(r"github/codeql-action/init@[0-9a-f]{40}")
-DOWNLOAD = re.compile(r"actions/download-artifact@[0-9a-f]{40}")
-UPLOAD = re.compile(r"actions/upload-artifact@[0-9a-f]{40}")
-UPLOAD_SARIF = re.compile(r"github/codeql-action/upload-sarif@[0-9a-f]{40}")
+# The actions that the rules check: an owner and repository, and the path of the action in it (None for any path, the repository's own action included). GitHub finds the owner and repository whatever their letter case, so a step is recognised in any letter case and with any ref; the rules then fail on a ref that is not a full commit SHA.
+CODEQL_INIT = ("github/codeql-action", "init")
+UPLOAD_SARIF = ("github/codeql-action", "upload-sarif")
+DOWNLOAD = ("actions/download-artifact", None)
+UPLOAD = ("actions/upload-artifact", None)
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
 # What a CodeQL init step must set so that the action restores and saves no cache (github/codeql-action 4.39.3: TRAP caching, on by default on GitHub's runners; dependency caching, off by default; overlay-base databases and their status, which GitHub's feature flags can switch on).
 NO_CACHE = ((("with", "trap-caching"), "false"), (("with", "dependency-caching"), "false"), (("env", "CODEQL_OVERLAY_DATABASE_MODE"), "none"))
 # download-artifact's inputs that choose artifacts by name, or from another run or repository.
 REFUSED_INPUTS = (("name", "downloads an artifact by its name"), ("pattern", "downloads the artifacts whose names match a pattern"), ("github-token", "downloads from another run or repository"), ("repository", "downloads from another repository"), ("run-id", "downloads from another run"))
 NOT_CANCELLED = re.compile(r"(?:\$\{\{\s*!\s*cancelled\(\s*\)\s*\}\}|!\s*cancelled\(\s*\))")
+# What can keep a job's first step, its guard, from stopping the job.
+JOB_CONTINUES = "it has continue-on-error:, with which a run can pass although the job failed"
+GUARD_IF = "its first step has an if: of its own, which can skip it"
+GUARD_CONTINUES = "its first step has continue-on-error:, with which the job goes on after the step failed"
+GUARD_SHELL = "its first step has a shell: of its own, which can run something else than its script"
+# The variables with which bash runs other code before a script, or reads it without running it.
+SHELL_VARIABLES = {"BASH_ENV": "runs the file that it names before the script", "SHELLOPTS": "reads the script without running it (noexec)"}
 
 Node = Union[str, List["Node"], Dict[str, "Node"]]
 
@@ -70,10 +82,17 @@ def scalar(text: str, number: int) -> str:
     return re.split(r"\s#", text, maxsplit=1)[0].strip() if not text.startswith("#") else ""
 
 
+def refused_character(character: str) -> bool:
+    """A character that YAML parsers may read as a line break (U+0085, U+2028, U+2029, a carriage return) or that does not show: every control character but the line feed (a tab included), every format character (such as U+200B or the bidirectional controls), the line and paragraph separators, and every space but ASCII's."""
+    return character not in "\n " and unicodedata.category(character) in ("Cc", "Cf", "Zl", "Zp", "Zs")
+
+
 class Reader:
     def __init__(self, text: str) -> None:
-        if "\t" in text:
-            raise ReadError("a tab character")
+        for number, line in enumerate(text.split("\n"), start=1):
+            for character in line:
+                if refused_character(character):
+                    raise ReadError(f"line {number}: the character U+{ord(character):04X}, which YAML parsers may read as a line break, or which does not show")
         self.lines = text.split("\n")
         self.index = 0
 
@@ -233,16 +252,57 @@ def script(step: Dict[str, Node]) -> List[str]:
     return [line.strip() for line in text(step.get("run"), "a run: script").split("\n")]
 
 
+def uses_ref(step: Dict[str, Node], action: Tuple[str, Optional[str]]) -> Optional[str]:
+    """The ref after the @ when the step uses `action` (its owner, repository and path compared without regard to letter case), else None."""
+    match = re.fullmatch(r"([^/@]+/[^/@]+)(?:/([^@]*))?@(.*)", text(step.get("uses"), "uses"), re.DOTALL)
+    repository, path = action
+    if match is None or match.group(1).lower() != repository or (path is not None and (match.group(2) or "").strip("/").lower() != path):
+        return None
+    return match.group(3)
+
+
+def sets(node: Optional[Node], key: str) -> bool:
+    """Whether a mapping anywhere in `node` has the key `key`, apart from the inputs that a step gives its action (with:), which reach no shell."""
+    if isinstance(node, dict):
+        return key in node or any(sets(value, key) for name, value in node.items() if name != "with")
+    return isinstance(node, list) and any(sets(item, key) for item in node)
+
+
+def guard_problems(workflow: Dict[str, Node], job: Dict[str, Node], name: str) -> List[str]:
+    """What can keep the first step of a job that downloads an artifact or uploads a SARIF file, its guard, from stopping the job: an if: of its own can skip it; continue-on-error: on it or on the job lets the job or the run go on after it failed; a shell: of its own, or the job's or the workflow's defaults: run: shell:, can run something else than its script; and BASH_ENV or SHELLOPTS in an env: that reaches it (the workflow's, or any in the job: its own, its steps', its container's) makes bash run other code first or read the script without running it."""
+    problems = []
+    if "continue-on-error" in job:
+        problems.append(JOB_CONTINUES)
+    listed = steps(job, name)
+    first = listed[0] if listed else {}
+    problems += [problem for key, problem in (("if", GUARD_IF), ("continue-on-error", GUARD_CONTINUES), ("shell", GUARD_SHELL)) if key in first]
+    for node, what in ((job, "the job"), (workflow, "the workflow")):
+        if "shell" in mapping(mapping(node.get("defaults"), f"the defaults of {what}").get("run"), f"the defaults of {what}"):
+            problems.append(f"{what} sets defaults: run: shell:, which can run something else than the first step's script")
+    # The env: mappings that reach the first step, each refused if given by an expression, whose variables this reader cannot see.
+    container = job.get("container")
+    workflow_env = mapping(workflow.get("env"), "the env of the workflow")
+    for env in (job.get("env"), first.get("env"), container.get("env") if isinstance(container, dict) else None):
+        mapping(env, "an env: that reaches the first step")
+    for variable, effect in SHELL_VARIABLES.items():
+        if variable in workflow_env or sets(job, variable):
+            problems.append(f"{variable} is set in an env: that reaches its first step, with which bash {effect}")
+    return problems
+
+
 # The rules.
 
 
 def cache_problems(workflow: Dict[str, Node]) -> List[str]:
-    """Each CodeQL init step that leaves a cache of CodeQL on."""
+    """Each CodeQL init step that leaves a cache of CodeQL on, or is not pinned to a full commit SHA."""
     problems = []
     for name, job in jobs(workflow).items():
         for number, step in enumerate(steps(job, name), start=1):
-            if not CODEQL_INIT.fullmatch(text(step.get("uses"), "uses")):
+            ref = uses_ref(step, CODEQL_INIT)
+            if ref is None:
                 continue
+            if not FULL_SHA.fullmatch(ref):
+                problems.append(f"job {name}, step {number}: its CodeQL init step is not pinned to a full commit SHA (40 lower-case hexadecimal digits)")
             for (section, key), value in NO_CACHE:
                 if text(mapping(step.get(section), section).get(key), key) != value:
                     problems.append(f"job {name}, step {number}: its CodeQL init step does not set {key}: {value} in its {section}:")
@@ -319,34 +379,44 @@ def first_step_checks(job: Dict[str, Node], name: str, expression: str, stops: C
     return any(text(value, variable) == expression and stops(script(first), variable) for variable, value in mapping(first.get("env"), "env").items())
 
 
+def upload_problem(producer: str, output: str, step: Dict[str, Node]) -> Optional[str]:
+    """Why the step whose output a producing job's output passes on is not an actions/upload-artifact step pinned to a full commit SHA, if it is not."""
+    ref = uses_ref(step, UPLOAD)
+    if ref is None:
+        return f"the output {output} of the job {producer} does not come from actions/upload-artifact"
+    if not FULL_SHA.fullmatch(ref):
+        return f"the output {output} of the job {producer} comes from an actions/upload-artifact step that is not pinned to a full commit SHA (40 lower-case hexadecimal digits)"
+    return None
+
+
 def download_problems(workflow: Dict[str, Node]) -> Dict[str, List[str]]:
     """What is wrong with each download-artifact step, by job and step."""
     every = jobs(workflow)
     result: Dict[str, List[str]] = {}
     for name, job in every.items():
         for number, step in enumerate(steps(job, name), start=1):
-            if not DOWNLOAD.fullmatch(text(step.get("uses"), "uses")):
+            ref = uses_ref(step, DOWNLOAD)
+            if ref is None:
                 continue
             problems = result.setdefault(f"{name}, step {number}", [])
+            if not FULL_SHA.fullmatch(ref):
+                problems.append("is not pinned to a full commit SHA (40 lower-case hexadecimal digits)")
             inputs = mapping(step.get("with"), "with")
             problems += [f"{reason} ({key}:)" for key, reason in REFUSED_INPUTS if key in inputs]
             ids = text(inputs.get("artifact-ids"), "artifact-ids")
-            if not ids:
-                problems.append("gives no artifact-ids, so it downloads every artifact of the run")
-                continue
-            source = needed_outputs(ids, name, job)
+            source = needed_outputs(ids, name, job) if ids else "gives no artifact-ids, so it downloads every artifact of the run"
             if isinstance(source, str):
                 problems.append(source)
-                continue
-            producer, reads = source
-            for read in reads:
-                found = producing_step(producer, every.get(producer, {}), read, "artifact-id")
-                if isinstance(found, str):
-                    problems.append(found)
-                elif not UPLOAD.fullmatch(text(found[1].get("uses"), "uses")):
-                    problems.append(f"the output {read[0]} of the job {producer} does not come from actions/upload-artifact")
-            if not first_step_checks(job, name, ids, stops_unless_number):
-                problems.append(f"its job's first step does not stop the job unless {ids} is a number")
+            else:
+                producer, reads = source
+                for read in reads:
+                    found = producing_step(producer, every.get(producer, {}), read, "artifact-id")
+                    problem = found if isinstance(found, str) else upload_problem(producer, read[0], found[1])
+                    if problem is not None:
+                        problems.append(problem)
+                if not first_step_checks(job, name, ids, stops_unless_number):
+                    problems.append(f"its job's first step does not stop the job unless {ids} is a number")
+            problems += guard_problems(workflow, job, name)
     return result
 
 
@@ -361,17 +431,16 @@ def sarif_problems(workflow: Dict[str, Node]) -> Dict[str, List[str]]:
     result: Dict[str, List[str]] = {}
     for name, job in every.items():
         listed = steps(job, name)
-        uploads = [index for index, step in enumerate(listed) if UPLOAD_SARIF.fullmatch(text(step.get("uses"), "uses"))]
+        uploads = [index for index, step in enumerate(listed) if uses_ref(step, UPLOAD_SARIF) is not None]
         if not uploads:
             continue
         problems = result.setdefault(name, [])
         if not NOT_CANCELLED.fullmatch(text(job.get("if"), "if")):
             problems.append("it does not run with if: ${{ !cancelled() }}, so GitHub skips it when its analysis failed")
-        if "continue-on-error" in job:
-            problems.append("it has continue-on-error:, with which a run can pass although the job failed")
-        if listed and ("if" in listed[0] or "continue-on-error" in listed[0]):
-            problems.append("its first step has an if: or a continue-on-error: of its own")
+        problems += guard_problems(workflow, job, name)
         for at in uploads:
+            if not FULL_SHA.fullmatch(uses_ref(listed[at], UPLOAD_SARIF) or ""):
+                problems.append("its upload-sarif step is not pinned to a full commit SHA (40 lower-case hexadecimal digits)")
             sarif = as_in_script(text(mapping(listed[at].get("with"), "with").get("sarif_file"), "sarif_file"))
             check = listed[at - 1] if at > 0 else {}
             env = list(mapping(check.get("env"), "env").items())
@@ -398,8 +467,10 @@ def sarif_problems(workflow: Dict[str, Node]) -> Dict[str, List[str]]:
                 upload = producer_steps[index + 1] if index + 1 < len(producer_steps) else {}
                 uploaded = as_in_script(text(mapping(upload.get("with"), "with").get("path"), "path"))
                 lines = script(hashing)
-                if not (UPLOAD.fullmatch(text(upload.get("uses"), "uses")) and any(f'sha256sum "{uploaded}"' in line for line in lines) and any('"sha256=' in line and '>> "$GITHUB_OUTPUT"' in line for line in lines)):
+                if not (uses_ref(upload, UPLOAD) is not None and any(f'sha256sum "{uploaded}"' in line for line in lines) and any('"sha256=' in line and '>> "$GITHUB_OUTPUT"' in line for line in lines)):
                     problems.append(f"the output {read[0]} of the job {producer} is not the SHA-256 of the file that its next step uploads")
+                elif (problem := upload_problem(producer, read[0], upload)) is not None:
+                    problems.append(problem)
     return result
 
 
@@ -417,7 +488,7 @@ class SharedWorkflowTests(unittest.TestCase):
                     uploads = sarif_problems(workflow)
                     self.assertEqual({job: problems for job, problems in uploads.items() if problems}, {})
                     self.assertTrue(uploads, "codeql.yml uploads no SARIF file that this reader finds")
-                    self.assertTrue(any(CODEQL_INIT.fullmatch(text(step.get("uses"), "uses")) for name, job in jobs(workflow).items() for step in steps(job, name)), "codeql.yml has no CodeQL init step that this reader finds")
+                    self.assertTrue(any(uses_ref(step, CODEQL_INIT) is not None for name, job in jobs(workflow).items() for step in steps(job, name)), "codeql.yml has no CodeQL init step that this reader finds")
         # Both workflows hand on artifacts; if the reader stopped finding their downloads, the checks above would pass without checking anything.
         self.assertTrue(any(where.startswith("codeql.yml: ") for where in found), found)
         self.assertTrue(any(where.startswith("scorecard.yml: ") for where in found), found)
@@ -615,6 +686,65 @@ CHECK_STEP = """      - name: Check the results against the SHA-256 that their a
           SHA256: ${{ needs.analysis.outputs[format('{0}-sha256', matrix.language)] }}
         run: echo "$SHA256  $RUNNER_TEMP/codeql-sarif/upload.sarif" | sha256sum --check --strict
 """
+ID_GUARD = NUMBER_GUARD.replace("{variable}", "ID")
+# A job that downloads by the ID of a needed job's upload, behind a guard that stops it unless the ID is a number.
+EXAMPLE_GUARD = f"""name: Example
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact-id: ${{{{ steps.upload.outputs.artifact-id }}}}
+    steps:
+      - id: upload
+        uses: actions/upload-artifact@{SHA}
+  use:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Stop unless the ID is a number
+        env:
+          ID: ${{{{ needs.build.outputs.artifact-id }}}}
+{ID_GUARD}
+      - uses: actions/download-artifact@{SHA}
+        with:
+          artifact-ids: ${{{{ needs.build.outputs.artifact-id }}}}
+"""
+# Where lines go into the two examples whose guards the rules check: after the workflow's name, among the consuming job's keys, among its first step's keys, and into that step's env:.
+GUARD_PLACES = {
+    "a download": (EXAMPLE_GUARD, "    needs: build\n", "      - name: Stop unless the ID is a number\n"),
+    "an upload to code scanning": (EXAMPLE_SARIF, "    needs: analysis\n", "      - name: Stop unless the analysis of this language succeeded\n"),
+}
+
+
+def variable_problem(variable: str) -> str:
+    return f"{variable} is set in an env: that reaches its first step, with which bash {SHELL_VARIABLES[variable]}"
+
+
+# Each way to keep a guard from stopping its job: where its lines go, the lines, and the problem that the rules report.
+GUARD_BREAKS = (
+    ("step", "        if: ${{ github.event_name == 'push' }}\n", GUARD_IF),
+    ("step", "        continue-on-error: true\n", GUARD_CONTINUES),
+    ("job", "    continue-on-error: ${{ github.event_name != 'push' }}\n", JOB_CONTINUES),
+    ("step", "        shell: true {0}\n", GUARD_SHELL),
+    ("job", "    defaults:\n      run:\n        shell: true {0}\n", "the job sets defaults: run: shell:, which can run something else than the first step's script"),
+    ("workflow", "defaults:\n  run:\n    shell: true {0}\n", "the workflow sets defaults: run: shell:, which can run something else than the first step's script"),
+    ("workflow", "env:\n  BASH_ENV: /etc/hostname\n", variable_problem("BASH_ENV")),
+    ("job", "    env:\n      BASH_ENV: /etc/hostname\n", variable_problem("BASH_ENV")),
+    ("env", "          SHELLOPTS: noexec\n", variable_problem("SHELLOPTS")),
+    ("job", "    container:\n      image: ubuntu:24.04\n      env:\n        SHELLOPTS: noexec\n", variable_problem("SHELLOPTS")),
+)
+
+
+def inserted(workflow: str, after: str, lines: str) -> str:
+    """`workflow` with `lines` inserted after the one occurrence of `after`."""
+    if workflow.count(after) != 1:
+        raise AssertionError(f"not exactly one {after!r} in the example")
+    return workflow.replace(after, after + lines)
+
+
+def broken_guard(example: str, job: str, step: str, place: str, lines: str) -> str:
+    after = {"workflow": "name: Example\n", "job": job, "step": step, "env": step + "        env:\n"}[place]
+    return inserted(example, after, lines)
 
 
 class RuleTests(unittest.TestCase):
@@ -668,15 +798,63 @@ class RuleTests(unittest.TestCase):
                 ["the output actions-sha256 of the job analysis is not the SHA-256 of the file that its next step uploads", "the output python-sha256 of the job analysis is not the SHA-256 of the file that its next step uploads"],
             ),
             "that a failed analysis skips": (EXAMPLE_SARIF.replace("    if: ${{ !cancelled() }}\n", ""), ["it does not run with if: ${{ !cancelled() }}, so GitHub skips it when its analysis failed"]),
-            "that can pass although it failed": (EXAMPLE_SARIF.replace("    if: ${{ !cancelled() }}\n", "    if: ${{ !cancelled() }}\n    continue-on-error: true\n"), ["it has continue-on-error:, with which a run can pass although the job failed"]),
-            "whose first step can be skipped": (EXAMPLE_SARIF.replace("      - name: Stop unless the analysis of this language succeeded\n", "      - name: Stop unless the analysis of this language succeeded\n        if: ${{ github.event_name == 'push' }}\n"), ["its first step has an if: or a continue-on-error: of its own"]),
+            "whose upload is not pinned to a commit": (EXAMPLE_SARIF.replace(f"github/codeql-action/upload-sarif@{SHA}", "github/codeql-action/upload-sarif@v4"), ["its upload-sarif step is not pinned to a full commit SHA (40 lower-case hexadecimal digits)"]),
+            "whose analysis keeps the file with an action that is not pinned to a commit": (
+                EXAMPLE_SARIF.replace(f"actions/upload-artifact@{SHA}", "actions/upload-artifact@v7"),
+                [f"the output {language}-sha256 of the job analysis comes from an actions/upload-artifact step that is not pinned to a full commit SHA (40 lower-case hexadecimal digits)" for language in ("actions", "python")],
+            ),
         }
         for name, (workflow, expected) in broken.items():
             with self.subTest(name):
                 self.assertNotEqual(workflow, EXAMPLE_SARIF)
                 self.assertEqual(sarif_problems(read(workflow)).get("analyze"), expected)
 
+    def test_recognise_the_actions_in_any_letter_case_and_fail_on_a_ref_that_is_not_a_commit(self) -> None:
+        # GitHub finds an action's owner and repository whatever their letter case, so it runs these steps as the actions they name.
+        download = f"      - uses: actions/download-artifact@{SHA}\n"
+        self.assertEqual(download_problems(read(EXAMPLE_GUARD)), {"use, step 2": []})
+        for spelling, expected in {
+            f"Actions/Download-Artifact@{SHA}": ["downloads an artifact by its name (name:)"],
+            f"ACTIONS/download-artifact/sub/@{SHA}": ["downloads an artifact by its name (name:)"],
+            "actions/download-artifact@v8.0.2": ["is not pinned to a full commit SHA (40 lower-case hexadecimal digits)", "downloads an artifact by its name (name:)"],
+            f"actions/download-artifact@{SHA.upper()}": ["is not pinned to a full commit SHA (40 lower-case hexadecimal digits)", "downloads an artifact by its name (name:)"],
+        }.items():
+            with self.subTest(spelling):
+                workflow = EXAMPLE_GUARD.replace(download + "        with:\n", f"      - uses: {spelling}\n        with:\n          name: package\n")
+                self.assertEqual(download_problems(read(workflow)), {"use, step 2": expected})
+        for spelling, expected in {f"Actions/Upload-Artifact@{SHA}": [], "actions/upload-artifact@main": ["the output artifact-id of the job build comes from an actions/upload-artifact step that is not pinned to a full commit SHA (40 lower-case hexadecimal digits)"]}.items():
+            with self.subTest(spelling):
+                self.assertEqual(download_problems(read(EXAMPLE_GUARD.replace(f"actions/upload-artifact@{SHA}", spelling))), {"use, step 2": expected})
+        init = "name: Example\njobs:\n  analysis:\n    steps:\n      - uses: {}\n        with:\n          languages: python\n"
+        for spelling, pinned in {f"GitHub/CodeQL-Action/init@{SHA}": True, f"github/codeql-action/INIT@{SHA}": True, "github/codeql-action/init@v4": False}.items():
+            with self.subTest(spelling):
+                problems = cache_problems(read(init.format(spelling)))
+                self.assertEqual(len(problems), 3 if pinned else 4, problems)
+        upload_sarif = f"github/codeql-action/upload-sarif@{SHA}"
+        self.assertEqual(sarif_problems(read(EXAMPLE_SARIF.replace(upload_sarif, f"GitHub/CodeQL-Action/Upload-SARIF@{SHA}"))), {"analyze": []})
+        self.assertEqual(sarif_problems(read(EXAMPLE_SARIF.replace(CHECK_STEP, "").replace(upload_sarif, f"GITHUB/codeql-action/upload-sarif@{SHA}"))), {"analyze": ["the step before its upload does not check $RUNNER_TEMP/codeql-sarif/upload.sarif with sha256sum --check --strict"]})
+
+    def test_find_every_way_to_keep_a_guard_from_stopping_its_job(self) -> None:
+        for kind, (example, job, step) in GUARD_PLACES.items():
+            consuming = "use" if example is EXAMPLE_GUARD else "analyze"
+            for place, lines, expected in GUARD_BREAKS:
+                with self.subTest(kind=kind, place=place, lines=lines):
+                    workflow = read(broken_guard(example, job, step, place, lines))
+                    self.assertEqual(download_problems(workflow).get(f"{consuming}, step 2"), [expected])
+                    if example is EXAMPLE_SARIF:
+                        self.assertEqual(sarif_problems(workflow).get("analyze"), [expected])
+            with self.subTest(kind=kind, place="an env: given by an expression"):
+                workflow = read(broken_guard(example, job, step, "job", "    env: ${{ fromJSON(vars.ENVIRONMENT) }}\n"))
+                with self.assertRaises(ReadError):
+                    download_problems(workflow)
+        # Settings that change nothing in how the guard runs: other variables and defaults, and inputs of an action, which reach no shell.
+        harmless = inserted(inserted(EXAMPLE_GUARD, "name: Example\n", "env:\n  OTHER: value\ndefaults:\n  run:\n    working-directory: src\n"), "    needs: build\n", "    env:\n      OTHER: value\n")
+        harmless = inserted(harmless, "        with:\n", "          env: production\n          BASH_ENV: an input of the action\n")
+        self.assertEqual(download_problems(read(harmless)), {"use, step 2": []})
+
     def test_refuse_what_the_reader_cannot_read(self) -> None:
+        # A character that YAML parsers take as a line break ends the guard's script, and the text after it becomes a key of the step.
+        guard_end = "            exit 1\n          fi\n"
         for name, workflow in {
             "a tab": "jobs:\n\ttest: {}\n",
             "a key twice": "jobs:\n  test:\n    runs-on: a\n    runs-on: b\n",
@@ -685,6 +863,16 @@ class RuleTests(unittest.TestCase):
             "a nested flow list": "jobs:\n  test:\n    needs: [[a]]\n",
             "an escape": 'jobs:\n  test:\n    name: "a\\u0062"\n',
             "a matrix value from an expression": None,
+            "U+0085 (next line) in a script": EXAMPLE_SARIF.replace(guard_end, guard_end[:-1] + "\u0085        if: ${{ false }}\n"),
+            "U+2028 (line separator) in a script": EXAMPLE_SARIF.replace(guard_end, guard_end[:-1] + "\u2028        if: ${{ false }}\n"),
+            "U+2029 (paragraph separator) in a comment": "# a\u2029jobs: {}\njobs:\n  test: {}\n",
+            "a carriage return that does not end a line": "jobs:\n  test:\n    name: a\r    if: ${{ false }}\n",
+            "another control character (escape)": "jobs:\n  test:\n    name: a\x1b[8m b\n",
+            "a format character (zero width space)": "jobs:\n  test:\n    na\u200bme: a\n",
+            "a format character (right-to-left override)": "jobs:\n  test:\n    name: a # \u202eb\n",
+            "a format character (byte order mark)": "\ufeffjobs:\n  test: {}\n",
+            "a space other than ASCII's (no-break space)": "jobs:\n  test:\n    name:\u00a0a\n",
+            "a space other than ASCII's (ideographic space)": "jobs:\n  test:\n\u3000\u3000name: a\n",
         }.items():
             with self.subTest(name):
                 if workflow is None:
@@ -692,6 +880,7 @@ class RuleTests(unittest.TestCase):
                     with self.assertRaises(ReadError):
                         matrix_values(job, "test", "part")  # type: ignore[arg-type]
                 else:
+                    self.assertNotEqual(workflow, EXAMPLE_SARIF)
                     with self.assertRaises(ReadError):
                         read(workflow)
 
