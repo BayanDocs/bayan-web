@@ -24,15 +24,19 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   checkNames,
+  defaultShell,
+  envFromExpression,
   firstStep,
   guardContinuesOnError,
   guardHasIf,
+  guardHasShell,
   guardShapeProblems,
   indentOf,
   jobBodies,
   jobContinuesOnError,
   jobNeeds,
   keyOf,
+  shellVariableSet,
   skippedWhenNeedsFail,
   stripComment,
   workflows,
@@ -213,12 +217,16 @@ function installingJobs(workflow: string): Map<string, string[] | null> {
   return result;
 }
 
-/** actions/cache, or its restore or save action, in a step's `uses:`. */
-const cacheAction = /^(?:-\s+)?uses:\s*actions\/cache(?:\/restore|\/save)?@/;
+/**
+ * actions/cache, or its restore or save action, named in any letter case: GitHub finds an action's owner and repository whatever their
+ * letter case, and a job counts as one that restores or saves a cache when any line of it but a comment names the action, in a `uses:`
+ * written in any way (quoted, or as a block scalar) or anywhere else (FU-36).
+ */
+const cacheAction = /\bactions\/cache\b/i;
 
 /** The jobs of a workflow that restore or save a cache with actions/cache, each with the lines of its body. */
 function cacheJobs(workflow: string): Map<string, string[]> {
-  return new Map([...jobBodies(workflow)].filter(([, body]) => body.some((line) => cacheAction.test(line.trim()))));
+  return new Map([...jobBodies(workflow)].filter(([, body]) => body.some((line) => cacheAction.test(line))));
 }
 
 /** The lines of a job's permissions that let its token write: a scope set to write, or write-all for every scope. */
@@ -259,10 +267,10 @@ const requiredChecks: ReadonlySet<string> = new Set([
 /**
  * What keeps a job that needs the job `needed` from failing when that job failed: GitHub skips a job whose needs failed, unless the job
  * runs with `if: ${{ !cancelled() }}`, and the job's first step must then fail unless `needed` succeeded, before anything else runs, with
- * neither an `if:` nor a `continue-on-error:` of its own, in a job without `continue-on-error:` (guardShapeProblems).
+ * nothing that can skip it, let the job go on after it failed or make it run something else than its script (guardShapeProblems).
  */
-function guardProblems(body: string[], needed: string): string[] {
-  const problems = guardShapeProblems(body);
+function guardProblems(workflow: string, body: string[], needed: string): string[] {
+  const problems = guardShapeProblems(workflow, body);
   const step = firstStep(body);
   const result = new RegExp(`^\\$\\{\\{\\s*needs\\.${needed.replace(/[^A-Za-z0-9_]/g, "\\$&")}\\.result\\s*\\}\\}$`);
   const variables = step.flatMap((line) => {
@@ -291,7 +299,7 @@ function unguardedRequiredJobs(workflow: string, required: ReadonlySet<string>):
   for (const [job, body] of bodies) {
     const onTheWay = (needs.get(job) ?? []).filter((needed) => reachesTheCache(needed, new Set([job])));
     if (onTheWay.length === 0 || !checkNames(job, body).some((name) => required.has(name))) continue;
-    const problems = onTheWay.flatMap((needed) => guardProblems(body, needed));
+    const problems = onTheWay.flatMap((needed) => guardProblems(workflow, body, needed));
     result.set(job, problems);
   }
   return result;
@@ -506,6 +514,19 @@ jobs:
     steps:
       # uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 is only mentioned here
       - run: sh scripts/ubuntu-packages.sh install deps/ubuntu-packages.lock "$RUNNER_TEMP/ubuntu-packages"
+  spelled:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: Actions/Cache/Restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0, which GitHub finds in any letter case
+  quoted:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+  folded:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: >-
+          actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
 `;
 
 const exampleGuardWorkflow = `name: Example
@@ -608,6 +629,59 @@ jobs:
     if: \${{ !cancelled() }}
     continue-on-error: \${{ github.event_name != 'push' }}
     runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  step-shell:
+    name: Step shell
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - shell: true {0}
+        env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  job-shell:
+    name: Job shell
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: true {0}
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  bash-env:
+    name: Bash env
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    env:
+      BASH_ENV: /etc/hostname
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  shellopts:
+    name: Shellopts
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          SHELLOPTS: noexec
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+  env-expression:
+    name: Env expression
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    env: \${{ fromJSON(vars.ENVIRONMENT) }}
     steps:
       - env:
           RESULT: \${{ needs.files.result }}
@@ -800,17 +874,24 @@ describe("the checks of the lock themselves, on broken examples", () => {
 
   it("find a job that installs the lock and unpacks a cache, or unpacks one in a container or with write access", () => {
     const jobs = cacheJobs(exampleCacheWorkflow);
-    expect([...jobs.keys()].sort()).toEqual(["both", "files", "writer"]);
+    // "installer" names actions/cache only in a comment; "spelled", "quoted" and "folded" name it in a uses: written otherwise (FU-36).
+    expect([...jobs.keys()].sort()).toEqual(["both", "files", "folded", "quoted", "spelled", "writer"]);
     expect([...installingJobs(exampleCacheWorkflow).keys()].filter((job) => jobs.has(job))).toEqual(["both"]);
     expect(Object.fromEntries([...jobs].map(([job, body]) => [job, containerImages(body)]))).toEqual({
       files: null,
       both: [otherImage],
       writer: null,
+      spelled: null,
+      quoted: null,
+      folded: null,
     });
     expect(Object.fromEntries([...jobs].map(([job, body]) => [job, writePermissions(body)]))).toEqual({
       files: [],
       both: ["permissions: write-all"],
       writer: ["actions: write # for example to delete caches"],
+      spelled: [],
+      quoted: [],
+      folded: [],
     });
   });
 
@@ -826,6 +907,11 @@ describe("the checks of the lock themselves, on broken examples", () => {
         "Step if",
         "Step continues",
         "Job continues",
+        "Step shell",
+        "Job shell",
+        "Bash env",
+        "Shellopts",
+        "Env expression",
         "Upload",
         "Upload skipped",
         "Upload far guard",
@@ -845,10 +931,16 @@ describe("the checks of the lock themselves, on broken examples", () => {
       always: [skipped],
       late: ["its first step does not stop the job unless files succeeded"],
       "wrong-job": ["its first step does not stop the job unless files succeeded"],
-      // A guard that keeps its text but can be skipped, or let the job or the run go on after it failed (FU-36).
+      // A guard that keeps its text but can be skipped, let the job or the run go on after it failed, or run something else than its
+      // script (FU-36).
       "step-if": [guardHasIf],
       "step-continues": [guardContinuesOnError],
       "job-continues": [jobContinuesOnError],
+      "step-shell": [guardHasShell],
+      "job-shell": [defaultShell("the job")],
+      "bash-env": [shellVariableSet("BASH_ENV")],
+      shellopts: [shellVariableSet("SHELLOPTS")],
+      "env-expression": [envFromExpression],
       // Through another job: the guard belongs on the job needed directly on the way.
       upload: [],
       "upload-skipped": [skipped],
@@ -863,6 +955,37 @@ describe("the checks of the lock themselves, on broken examples", () => {
     expect(names("matrix-other")).toEqual(["Matrix other (ubuntu-24.04)"]);
     expect(names("files")).toEqual(["files"]); // a job without a name is reported under its key
     expect(jobNeeds(bodies.get("listed") ?? [])).toEqual(["other", "files"]);
+  });
+
+  it("find a guard that a setting of its workflow can make run something else than its script", () => {
+    // A guarded required job, after the workflow's own settings.
+    const workflow = (settings: string): string => `name: Example
+${settings}jobs:
+  files:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  guarded:
+    name: Guarded
+    needs: files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: if [ "$RESULT" != success ]; then exit 1; fi
+`;
+    const cases: Array<[string, string[]]> = [
+      ["env:\n  OTHER: value\ndefaults:\n  run:\n    working-directory: src\n", []],
+      ["defaults:\n  run:\n    shell: true {0}\n", [defaultShell("the workflow")]],
+      ["env:\n  BASH_ENV: /etc/hostname\n", [shellVariableSet("BASH_ENV")]],
+      ["env:\n  SHELLOPTS: noexec\n", [shellVariableSet("SHELLOPTS")]],
+      [`env: $${"{{"} fromJSON(vars.ENVIRONMENT) }}\n`, [envFromExpression]],
+    ];
+    for (const [settings, expected] of cases)
+      expect(Object.fromEntries(unguardedRequiredJobs(workflow(settings), new Set(["Guarded"]))), settings).toEqual({
+        guarded: expected,
+      });
   });
 
   it("read the workflows named *.yaml as well as *.yml, which GitHub runs too", () => {
