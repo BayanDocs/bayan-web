@@ -212,15 +212,20 @@ function uncheckedDownloadLines(workflow: string): string[] {
  * parts and none of them empty, if it is not (FU-41; docs/AGENTS.md §6 allows only GitHub's own actions, pinned). The checks of this test
  * and of ubuntu-packages-lock.test.ts recognise the actions they check only in that form. GitHub runs a local action (`./…` or `.\…` from
  * the checked-out files, `$/…` from the workflow's own repository) and a Docker image (`docker://…`) without any of the checks looking
- * inside, so either could download an artifact by its name; and it takes `\` for `/` and leaves empty parts out (actions/runner,
- * src/Sdk/WorkflowParser/Conversion/WorkflowTemplateConverter.cs), so `actions\download-artifact@…` runs download-artifact in a spelling
- * that the checks would not recognise.
+ * inside, so either could download an artifact by its name; and by the runner's source it takes `\` for `/` and leaves empty parts out
+ * (actions/runner, src/Sdk/WorkflowParser/Conversion/WorkflowTemplateConverter.cs), so `actions\download-artifact@…` runs
+ * download-artifact in a spelling that the checks would not recognise. A repository whose name ends in `.git` is refused too: the checks do
+ * not take it for the repository, and nobody has shown how GitHub resolves such a name. The checks here match any path in a repository, so
+ * a path part that is `.` or `..`, which the shared test refuses for the paths of CodeQL's actions, changes nothing for them.
  */
 function usesProblem(uses: string): string | undefined {
   if (/^(?:\.[/\\]|\$\/)/.test(uses)) return "a local action, inside which no check looks";
   if (/^docker:\/\//i.test(uses)) return "a Docker image, inside which no check looks";
-  if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.-]+)+@[^\s@]+$/.test(uses))
+  const name = /^([A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.-]+)+)@[^\s@]+$/.exec(uses)?.[1];
+  if (name === undefined)
     return "not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the checks recognise an action";
+  if (/\.git$/i.test(name.split("/")[1] ?? ""))
+    return "a repository whose name ends in .git, which the checks do not take for the repository";
   return undefined;
 }
 
@@ -721,6 +726,7 @@ describe("the check of the actions that steps use, on broken examples", () => {
   const docker = "a Docker image, inside which no check looks";
   const form =
     "not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the checks recognise an action";
+  const dotGit = "a repository whose name ends in .git, which the checks do not take for the repository";
 
   it("find a local action, a Docker image, and an action in a spelling that the checks would not recognise", () => {
     expect(usesProblems(guardedDownload)).toEqual({ problems: [], read: 2 });
@@ -733,12 +739,15 @@ describe("the check of the actions that steps use, on broken examples", () => {
       ["$/.github/actions/download", local],
       ["docker://docker.io/library/alpine:3.22", docker],
       ["DOCKER://docker.io/library/alpine:3.22", docker],
-      // GitHub takes \ for / and leaves empty parts out, so each of these is download-artifact.
+      // By the runner's source, GitHub takes \ for / and leaves empty parts out, so each of these is download-artifact.
       [`actions\\download-artifact@${sha}`, form],
       [`actions//download-artifact@${sha}`, form],
       [`/actions/download-artifact@${sha}`, form],
       [`actions/download-artifact/@${sha}`, form],
       ["actions/download-artifact", form],
+      // A repository whose name ends in .git, which the checks do not take for the repository.
+      [`actions/download-artifact.git@${sha}`, dotGit],
+      [`actions/download-artifact.GIT@${sha}`, dotGit],
     ];
     for (const [uses, problem] of cases) {
       const text = guardedDownload.replace(download, () => `      - uses: ${uses}\n`);

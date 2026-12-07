@@ -5,7 +5,7 @@
 #   - Every github/codeql-action/init step turns off every cache that the pinned action restores or saves (trap-caching: false and dependency-caching: false in its with:, CODEQL_OVERLAY_DATABASE_MODE: none in its env:), so that no cache entry, which a job of an earlier run on main could have planted, reaches an analysis, and no analysis saves one. Check the list again whenever the pin of github/codeql-action moves (the docs repository's developer/dependency-update-runbook.md).
 #   - Every actions/download-artifact step downloads by the ID that the upload of a job it needs reported (artifact-ids, from that job's output, which passes on the artifact-id output of an actions/upload-artifact step), never by a name or a pattern, and not from another run or repository, because a later upload in the same run, by any job, can put another artifact under a name. A matrix job's runs share one set of outputs, so a matrix job passes each run's ID in an output of its own, which only the run of that matrix value sets. download-artifact downloads every artifact of the run when it is given an empty ID, so the job's first step stops it unless the ID is a number.
 #   - In codeql.yml, every github/codeql-action/upload-sarif step uploads only a file that the step just before it checked (sha256sum --check --strict) against the SHA-256 that the job it needs recorded, in the step just before that job uploaded the file as an artifact; the job's first step stops it unless that SHA-256 is well formed; and the job, a required check, runs even when its analysis failed (if: ${{ !cancelled() }}).
-#   - Every step's uses: names an action of a GitHub repository as <owner>/<repository>[/<path>]@<ref>, with one / between its parts and none of them empty, the form in which the rules recognise an action: not a local action (./ or .\ from the checked-out files, $/ from the workflow's own repository) or a Docker image (docker://), inside which no rule looks, and not another spelling that GitHub runs as an action, which the rules would not recognise (the runner takes \ for / and leaves empty parts out, so actions\download-artifact@… is download-artifact).
+#   - Every step's uses: names an action of a GitHub repository as <owner>/<repository>[/<path>]@<ref>, with one / between its parts and none of them empty, . or .., and a repository whose name does not end in .git, the form in which the rules recognise an action: not a local action (./ or .\ from the checked-out files, $/ from the workflow's own repository) or a Docker image (docker://), inside which no rule looks, and not another spelling that the runner's source reads as an action, which the rules would not recognise (it takes \ for / and leaves empty parts out, so actions\download-artifact@… is download-artifact, and it keeps . and .. in an action's path, so github/codeql-action/./init@… is CodeQL's init). No job calls another workflow (jobs.<id>.uses:), whose steps no rule reads.
 #   - Nothing can skip the first step of a job that downloads an artifact or uploads a SARIF file, its guard, or let the job go on after it failed, or make it run something else than its script: no if: or continue-on-error: on it, no continue-on-error: on the job, no shell: on it, no defaults: run: shell: of the job or the workflow, and no BASH_ENV or SHELLOPTS, in any letter case, in an env: that reaches it (bash runs the file that BASH_ENV names before the script, and SHELLOPTS=noexec makes it read the script without running it; Windows reads the names of environment variables in any letter case).
 # GitHub finds an action's owner and repository whatever their letter case, so the rules recognise these actions in any letter case and with any ref, and fail on a ref that is not a full commit SHA. The runner hands each input of a step (with:) to its action as INPUT_<NAME>, the name in upper case, so the rules read inputs in any letter case: Name: is name:.
 # The workflows are read as text by a small reader of the plain layout that these workflows use, not by a YAML library (the checks use Python's standard library only); a workflow that it cannot read fails the tests, and so does any character that YAML parsers may read as a line break or that does not show (every control character but the line feed, every format character, the line and paragraph separators, every space but ASCII's), a folded block scalar (">", whose lines YAML joins into one, so that a script would run otherwise than its lines read), and two keys of a mapping that differ only in letter case, which GitHub refuses too. Each rule is also tested on broken examples.
@@ -31,10 +31,10 @@ UPLOAD_SARIF = ("github/codeql-action", "upload-sarif")
 DOWNLOAD = ("actions/download-artifact", None)
 UPLOAD = ("actions/upload-artifact", None)
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
-# A step's uses: as a local action (./ and .\ name the checked-out files, $/ the workflow's own repository), as a Docker image, and in the one form in which the rules recognise an action. GitHub runs docker:// (in lower case only) as a Docker image, ./, .\ and $/ as local actions, and splits any other uses: at its @ and then at both / and \, leaving empty parts out (actions/runner, src/Sdk/WorkflowParser/Conversion/WorkflowTemplateConverter.cs:1761-1783, src/Sdk/DTPipelines/Pipelines/PipelineConstants.cs:55-80). The rule refuses docker:// in any letter case, which only refuses more.
+# A step's uses: as a local action (./ and .\ name the checked-out files, $/ the workflow's own repository), as a Docker image, and in the one form in which the rules recognise an action, its name (owner, repository and path) captured. GitHub runs docker:// (in lower case only) as a Docker image, ./, .\ and $/ as local actions, and splits any other uses: at its @ and then at both / and \, leaving empty parts out (actions/runner, src/Sdk/WorkflowParser/Conversion/WorkflowTemplateConverter.cs:1761-1783, src/Sdk/DTPipelines/Pipelines/PipelineConstants.cs:55-80); the parts after the repository become the action's path, . and .. included, which src/Runner.Worker/ActionManager.cs:715-718 joins to the action's folder without normalising it. The rule refuses docker:// in any letter case, which only refuses more.
 LOCAL_ACTION = re.compile(r"\.[/\\]|\$/")
 DOCKER_IMAGE = re.compile(r"docker://", re.IGNORECASE)
-ACTION_FORM = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)+@[^\s@]+")
+ACTION_FORM = re.compile(r"([A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)+)@[^\s@]+")
 # What a CodeQL init step must set so that the action restores and saves no cache (github/codeql-action 4.39.3: TRAP caching, on by default on GitHub's runners; dependency caching, off by default; overlay-base databases and their status, which GitHub's feature flags can switch on).
 NO_CACHE = ((("with", "trap-caching"), "false"), (("with", "dependency-caching"), "false"), (("env", "CODEQL_OVERLAY_DATABASE_MODE"), "none"))
 # download-artifact's inputs that choose artifacts by name, or from another run or repository.
@@ -307,20 +307,35 @@ def guard_problems(workflow: Dict[str, Node], job: Dict[str, Node], name: str) -
 # The rules.
 
 
+def uses_problem(uses: str) -> Optional[str]:
+    """Why a step's uses: is not an action in the form in which the rules recognise one (uses_ref), if it is not: a local action or a Docker image, inside which no rule looks; another spelling than <owner>/<repository>[/<path>]@<ref> with one / between its parts (by the runner's source, actions\\download-artifact@… runs download-artifact); a part that is . or .. (github/codeql-action/./init@… runs CodeQL's init, whose path the rules compare as written); or a repository whose name ends in .git, which the rules do not take for the repository and whose resolution by GitHub nobody has shown."""
+    if LOCAL_ACTION.match(uses):
+        return "is a local action, inside which no rule looks"
+    if DOCKER_IMAGE.match(uses):
+        return "is a Docker image, inside which no rule looks"
+    form = ACTION_FORM.fullmatch(uses)
+    if form is None:
+        return "is not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the rules recognise an action"
+    parts = form.group(1).split("/")
+    if any(part in (".", "..") for part in parts):
+        return "has a part . or .., which the runner keeps in the action's path, while the rules compare the path as written"
+    if parts[1].lower().endswith(".git"):
+        return "names its repository with .git at its end, which the rules do not take for the repository"
+    return None
+
+
 def uses_problems(workflow: Dict[str, Node]) -> List[str]:
-    """Each step whose uses: is a local action or a Docker image, inside which no rule looks, or is not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the rules recognise an action (uses_ref): GitHub runs actions\\download-artifact@… as download-artifact, which the rules would then not check."""
+    """Each job that calls another workflow (its own uses:), whose steps no rule reads, and each step whose uses: uses_problem refuses."""
     problems = []
     for name, job in jobs(workflow).items():
+        if "uses" in job:
+            problems.append(f"job {name}: it calls the workflow {text(job.get('uses'), 'uses')}, whose steps no rule reads")
         for number, step in enumerate(steps(job, name), start=1):
-            if "uses" not in step:
-                continue
-            uses = text(step.get("uses"), "uses")
-            if LOCAL_ACTION.match(uses):
-                problems.append(f"job {name}, step {number}: {uses} is a local action, inside which no rule looks")
-            elif DOCKER_IMAGE.match(uses):
-                problems.append(f"job {name}, step {number}: {uses} is a Docker image, inside which no rule looks")
-            elif not ACTION_FORM.fullmatch(uses):
-                problems.append(f"job {name}, step {number}: {uses} is not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the rules recognise an action")
+            if "uses" in step:
+                uses = text(step.get("uses"), "uses")
+                problem = uses_problem(uses)
+                if problem is not None:
+                    problems.append(f"job {name}, step {number}: {uses} {problem}")
     return problems
 
 
@@ -903,6 +918,35 @@ class RuleTests(unittest.TestCase):
         by_name = read(replaced(EXAMPLE_GUARD, download + "        with:\n", f"      - uses: actions\\download-artifact@{SHA}\n        with:\n          name: package\n"))
         self.assertEqual(download_problems(by_name), {})
         self.assertEqual(len(uses_problems(by_name)), 1)
+        # A repository whose name ends in .git, whose resolution by GitHub nobody has shown, and which the rules do not take for the repository.
+        dot_git = "names its repository with .git at its end, which the rules do not take for the repository"
+        for uses in (f"actions/download-artifact.git@{SHA}", f"actions/download-artifact.GIT@{SHA}"):
+            with self.subTest(uses):
+                self.assertEqual(uses_problems(read(replaced(EXAMPLE_GUARD, download, f"      - uses: {uses}\n"))), [f"job use, step 2: {uses} {dot_git}"])
+
+    def test_find_a_part_of_an_actions_path_that_is_a_dot_and_a_job_that_calls_another_workflow(self) -> None:
+        # The runner keeps . and .. in an action's path and joins it to the action's folder unnormalised, so each of these runs CodeQL's init or upload-sarif, while the cache and SARIF rules, which compare the path as written, would not check it.
+        dots = "has a part . or .., which the runner keeps in the action's path, while the rules compare the path as written"
+        init = "name: Example\njobs:\n  analysis:\n    steps:\n      - uses: {}\n        with:\n          languages: python\n"
+        upload_sarif = f"github/codeql-action/upload-sarif@{SHA}"
+        for action in ("init", "upload-sarif"):
+            for path in (f"./{action}", f"{action}/.", f"analyze/../{action}"):
+                uses = f"github/codeql-action/{path}@{SHA}"
+                with self.subTest(uses):
+                    if action == "init":
+                        workflow = read(init.format(uses))
+                        self.assertEqual(cache_problems(workflow), [])
+                    else:
+                        workflow = read(replaced(EXAMPLE_SARIF, upload_sarif, uses))
+                        self.assertEqual(sarif_problems(workflow), {})
+                    self.assertEqual(uses_problems(workflow), [f"job {'analysis' if action == 'init' else 'analyze'}, step {1 if action == 'init' else 4}: {uses} {dots}"])
+        # Parts that only begin with a dot are names like any other.
+        self.assertEqual(uses_problems(read(init.format(f"github/codeql-action/.github/init@{SHA}"))), [])
+        # A job that calls another workflow passes every other rule, whatever that workflow's steps do.
+        called = "name: Example\njobs:\n  called:\n    uses: ./.github/workflows/called.yml\n"
+        workflow = read(called)
+        self.assertEqual((download_problems(workflow), cache_problems(workflow), sarif_problems(workflow)), ({}, [], {}))
+        self.assertEqual(uses_problems(workflow), ["job called: it calls the workflow ./.github/workflows/called.yml, whose steps no rule reads"])
 
     def test_read_the_inputs_of_an_action_in_any_letter_case(self) -> None:
         # The runner hands each input to the action as INPUT_<NAME>, the name in upper case, so download-artifact reads these as its own inputs.
