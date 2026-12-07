@@ -5,6 +5,7 @@
 #   - Every github/codeql-action/init step turns off every cache that the pinned action restores or saves (trap-caching: false and dependency-caching: false in its with:, CODEQL_OVERLAY_DATABASE_MODE: none in its env:), so that no cache entry, which a job of an earlier run on main could have planted, reaches an analysis, and no analysis saves one. Check the list again whenever the pin of github/codeql-action moves (the docs repository's developer/dependency-update-runbook.md).
 #   - Every actions/download-artifact step downloads by the ID that the upload of a job it needs reported (artifact-ids, from that job's output, which passes on the artifact-id output of an actions/upload-artifact step), never by a name or a pattern, and not from another run or repository, because a later upload in the same run, by any job, can put another artifact under a name. A matrix job's runs share one set of outputs, so a matrix job passes each run's ID in an output of its own, which only the run of that matrix value sets. download-artifact downloads every artifact of the run when it is given an empty ID, so the job's first step stops it unless the ID is a number.
 #   - In codeql.yml, every github/codeql-action/upload-sarif step uploads only a file that the step just before it checked (sha256sum --check --strict) against the SHA-256 that the job it needs recorded, in the step just before that job uploaded the file as an artifact; the job's first step stops it unless that SHA-256 is well formed; and the job, a required check, runs even when its analysis failed (if: ${{ !cancelled() }}).
+#   - Every step's uses: names an action of a GitHub repository as <owner>/<repository>[/<path>]@<ref>, with one / between its parts and none of them empty, the form in which the rules recognise an action: not a local action (./ or .\ from the checked-out files, $/ from the workflow's own repository) or a Docker image (docker://), inside which no rule looks, and not another spelling that GitHub runs as an action, which the rules would not recognise (the runner takes \ for / and leaves empty parts out, so actions\download-artifact@… is download-artifact).
 #   - Nothing can skip the first step of a job that downloads an artifact or uploads a SARIF file, its guard, or let the job go on after it failed, or make it run something else than its script: no if: or continue-on-error: on it, no continue-on-error: on the job, no shell: on it, no defaults: run: shell: of the job or the workflow, and no BASH_ENV or SHELLOPTS, in any letter case, in an env: that reaches it (bash runs the file that BASH_ENV names before the script, and SHELLOPTS=noexec makes it read the script without running it; Windows reads the names of environment variables in any letter case).
 # GitHub finds an action's owner and repository whatever their letter case, so the rules recognise these actions in any letter case and with any ref, and fail on a ref that is not a full commit SHA. The runner hands each input of a step (with:) to its action as INPUT_<NAME>, the name in upper case, so the rules read inputs in any letter case: Name: is name:.
 # The workflows are read as text by a small reader of the plain layout that these workflows use, not by a YAML library (the checks use Python's standard library only); a workflow that it cannot read fails the tests, and so does any character that YAML parsers may read as a line break or that does not show (every control character but the line feed, every format character, the line and paragraph separators, every space but ASCII's), a folded block scalar (">", whose lines YAML joins into one, so that a script would run otherwise than its lines read), and two keys of a mapping that differ only in letter case, which GitHub refuses too. Each rule is also tested on broken examples.
@@ -30,6 +31,10 @@ UPLOAD_SARIF = ("github/codeql-action", "upload-sarif")
 DOWNLOAD = ("actions/download-artifact", None)
 UPLOAD = ("actions/upload-artifact", None)
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+# A step's uses: as a local action (./ and .\ name the checked-out files, $/ the workflow's own repository), as a Docker image, and in the one form in which the rules recognise an action. GitHub runs docker:// (in lower case only) as a Docker image, ./, .\ and $/ as local actions, and splits any other uses: at its @ and then at both / and \, leaving empty parts out (actions/runner, src/Sdk/WorkflowParser/Conversion/WorkflowTemplateConverter.cs:1761-1783, src/Sdk/DTPipelines/Pipelines/PipelineConstants.cs:55-80). The rule refuses docker:// in any letter case, which only refuses more.
+LOCAL_ACTION = re.compile(r"\.[/\\]|\$/")
+DOCKER_IMAGE = re.compile(r"docker://", re.IGNORECASE)
+ACTION_FORM = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)+@[^\s@]+")
 # What a CodeQL init step must set so that the action restores and saves no cache (github/codeql-action 4.39.3: TRAP caching, on by default on GitHub's runners; dependency caching, off by default; overlay-base databases and their status, which GitHub's feature flags can switch on).
 NO_CACHE = ((("with", "trap-caching"), "false"), (("with", "dependency-caching"), "false"), (("env", "CODEQL_OVERLAY_DATABASE_MODE"), "none"))
 # download-artifact's inputs that choose artifacts by name, or from another run or repository.
@@ -302,6 +307,23 @@ def guard_problems(workflow: Dict[str, Node], job: Dict[str, Node], name: str) -
 # The rules.
 
 
+def uses_problems(workflow: Dict[str, Node]) -> List[str]:
+    """Each step whose uses: is a local action or a Docker image, inside which no rule looks, or is not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the rules recognise an action (uses_ref): GitHub runs actions\\download-artifact@… as download-artifact, which the rules would then not check."""
+    problems = []
+    for name, job in jobs(workflow).items():
+        for number, step in enumerate(steps(job, name), start=1):
+            if "uses" not in step:
+                continue
+            uses = text(step.get("uses"), "uses")
+            if LOCAL_ACTION.match(uses):
+                problems.append(f"job {name}, step {number}: {uses} is a local action, inside which no rule looks")
+            elif DOCKER_IMAGE.match(uses):
+                problems.append(f"job {name}, step {number}: {uses} is a Docker image, inside which no rule looks")
+            elif not ACTION_FORM.fullmatch(uses):
+                problems.append(f"job {name}, step {number}: {uses} is not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the rules recognise an action")
+    return problems
+
+
 def cache_problems(workflow: Dict[str, Node]) -> List[str]:
     """Each CodeQL init step that leaves a cache of CodeQL on, or is not pinned to a full commit SHA."""
     problems = []
@@ -490,6 +512,7 @@ class SharedWorkflowTests(unittest.TestCase):
         for file in SHARED:
             workflow = read((WORKFLOWS / file).read_text(encoding="utf-8"))
             with self.subTest(workflow=file):
+                self.assertEqual(uses_problems(workflow), [])
                 self.assertEqual(cache_problems(workflow), [])
                 downloads = download_problems(workflow)
                 self.assertEqual({where: problems for where, problems in downloads.items() if problems}, {})
@@ -852,6 +875,34 @@ class RuleTests(unittest.TestCase):
         upload_sarif = f"github/codeql-action/upload-sarif@{SHA}"
         self.assertEqual(sarif_problems(read(EXAMPLE_SARIF.replace(upload_sarif, f"GitHub/CodeQL-Action/Upload-SARIF@{SHA}"))), {"analyze": []})
         self.assertEqual(sarif_problems(read(EXAMPLE_SARIF.replace(CHECK_STEP, "").replace(upload_sarif, f"GITHUB/codeql-action/upload-sarif@{SHA}"))), {"analyze": ["the step before its upload does not check $RUNNER_TEMP/codeql-sarif/upload.sarif with sha256sum --check --strict"]})
+
+    def test_find_a_step_that_uses_a_local_action_a_docker_image_or_a_spelling_that_the_rules_do_not_recognise(self) -> None:
+        download = f"      - uses: actions/download-artifact@{SHA}\n"
+        self.assertEqual(uses_problems(read(EXAMPLE_GUARD)), [])
+        # GitHub finds an action's owner and repository in any letter case, and so do the rules.
+        self.assertEqual(uses_problems(read(replaced(EXAMPLE_GUARD, download, f"      - uses: Actions/Download-Artifact@{SHA}\n"))), [])
+        local = "is a local action, inside which no rule looks"
+        docker = "is a Docker image, inside which no rule looks"
+        form = "is not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the rules recognise an action"
+        for uses, problem in (
+            ("./.github/actions/download", local),
+            (".\\.github\\actions\\download", local),
+            ("$/.github/actions/download", local),
+            ("docker://docker.io/library/alpine:3.22", docker),
+            ("DOCKER://docker.io/library/alpine:3.22", docker),
+            # GitHub takes \ for / and leaves empty parts out, so each of these runs download-artifact.
+            (f"actions\\download-artifact@{SHA}", form),
+            (f"actions//download-artifact@{SHA}", form),
+            (f"/actions/download-artifact@{SHA}", form),
+            (f"actions/download-artifact/@{SHA}", form),
+            ("actions/download-artifact", form),
+        ):
+            with self.subTest(uses):
+                self.assertEqual(uses_problems(read(replaced(EXAMPLE_GUARD, download, f"      - uses: {uses}\n"))), [f"job use, step 2: {uses} {problem}"])
+        # Such a spelling escapes the download rules, which do not recognise it as download-artifact: this rule is what refuses it.
+        by_name = read(replaced(EXAMPLE_GUARD, download + "        with:\n", f"      - uses: actions\\download-artifact@{SHA}\n        with:\n          name: package\n"))
+        self.assertEqual(download_problems(by_name), {})
+        self.assertEqual(len(uses_problems(by_name)), 1)
 
     def test_read_the_inputs_of_an_action_in_any_letter_case(self) -> None:
         # The runner hands each input to the action as INPUT_<NAME>, the name in upper case, so download-artifact reads these as its own inputs.
