@@ -229,6 +229,17 @@ function cacheJobs(workflow: string): Map<string, string[]> {
   return new Map([...jobBodies(workflow)].filter(([, body]) => body.some((line) => cacheAction.test(line))));
 }
 
+/**
+ * The values of every `retention-days:` key of a job, its name in any letter case: upload-artifact reads its inputs in any letter case (the
+ * runner hands each one over as INPUT_<NAME>, the name in upper case), so `Retention-Days: 90` keeps an artifact for 90 days (FU-41).
+ */
+function retentionDays(body: string[]): string[] {
+  return body.flatMap((line) => {
+    const entry = keyOf(line);
+    return entry !== undefined && entry.key.toLowerCase() === "retention-days" ? [entry.value] : [];
+  });
+}
+
 /** The lines of a job's permissions that let its token write: a scope set to write, or write-all for every scope. */
 function writePermissions(body: string[]): string[] {
   const found: string[] = [];
@@ -379,9 +390,7 @@ describe("deps/ubuntu-packages.lock", () => {
         found.push(`${name}: ${job}`);
         expect(containerImages(body), `${name}: job ${job} restores a cache in a container`).toBeNull();
         expect(writePermissions(body), `${name}: job ${job} restores a cache and may write`).toEqual([]);
-        expect(body.filter((line) => line.includes("retention-days:")).map((line) => line.trim())).toEqual([
-          "retention-days: 1",
-        ]);
+        expect(retentionDays(body), `${name}: job ${job} keeps its artifact for other than a day`).toEqual(["1"]);
       }
     }
     // The job FU-31 added; if the reader stopped finding it, the checks above would pass without checking anything.
@@ -522,10 +531,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
-  folded:
+  block:
     runs-on: ubuntu-24.04
     steps:
-      - uses: >-
+      - uses: |-
           actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
 `;
 
@@ -874,8 +883,8 @@ describe("the checks of the lock themselves, on broken examples", () => {
 
   it("find a job that installs the lock and unpacks a cache, or unpacks one in a container or with write access", () => {
     const jobs = cacheJobs(exampleCacheWorkflow);
-    // "installer" names actions/cache only in a comment; "spelled", "quoted" and "folded" name it in a uses: written otherwise (FU-36).
-    expect([...jobs.keys()].sort()).toEqual(["both", "files", "folded", "quoted", "spelled", "writer"]);
+    // "installer" names actions/cache only in a comment; "spelled", "quoted" and "block" name it in a uses: written otherwise (FU-36).
+    expect([...jobs.keys()].sort()).toEqual(["block", "both", "files", "quoted", "spelled", "writer"]);
     expect([...installingJobs(exampleCacheWorkflow).keys()].filter((job) => jobs.has(job))).toEqual(["both"]);
     expect(Object.fromEntries([...jobs].map(([job, body]) => [job, containerImages(body)]))).toEqual({
       files: null,
@@ -883,7 +892,7 @@ describe("the checks of the lock themselves, on broken examples", () => {
       writer: null,
       spelled: null,
       quoted: null,
-      folded: null,
+      block: null,
     });
     expect(Object.fromEntries([...jobs].map(([job, body]) => [job, writePermissions(body)]))).toEqual({
       files: [],
@@ -891,8 +900,21 @@ describe("the checks of the lock themselves, on broken examples", () => {
       writer: ["actions: write # for example to delete caches"],
       spelled: [],
       quoted: [],
-      folded: [],
+      block: [],
     });
+  });
+
+  it("find an artifact kept for longer than a day, its input named in any letter case", () => {
+    const files = jobBodies(exampleCacheWorkflow).get("files") ?? [];
+    expect(retentionDays(files)).toEqual(["1"]);
+    // upload-artifact reads its inputs in any letter case: a second retention-days of 90, beside one of 1 elsewhere in the job.
+    const longer = exampleCacheWorkflow.replace(
+      "          retention-days: 1\n",
+      () =>
+        "          retention-days: 1\n      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n        with:\n          Retention-Days: 90\n",
+    );
+    expect(longer).not.toBe(exampleCacheWorkflow);
+    expect(retentionDays(jobBodies(longer).get("files") ?? [])).toEqual(["1", "90"]);
   });
 
   it("find a required job that a failed job it needs could skip, also when its name comes from its matrix", () => {
@@ -980,12 +1002,51 @@ ${settings}jobs:
       ["defaults:\n  run:\n    shell: true {0}\n", [defaultShell("the workflow")]],
       ["env:\n  BASH_ENV: /etc/hostname\n", [shellVariableSet("BASH_ENV")]],
       ["env:\n  SHELLOPTS: noexec\n", [shellVariableSet("SHELLOPTS")]],
+      // In any letter case: Windows reads the names of environment variables so.
+      ["env:\n  bash_env: /etc/hostname\n", [shellVariableSet("BASH_ENV")]],
+      ["env:\n  Shellopts: noexec\n", [shellVariableSet("SHELLOPTS")]],
       [`env: $${"{{"} fromJSON(vars.ENVIRONMENT) }}\n`, [envFromExpression]],
     ];
     for (const [settings, expected] of cases)
       expect(Object.fromEntries(unguardedRequiredJobs(workflow(settings), new Set(["Guarded"]))), settings).toEqual({
         guarded: expected,
       });
+  });
+
+  it("refuse a list of needs at the indentation of its key and a guard as a folded block scalar, which would hide what they do", () => {
+    const workflow = `name: Example
+jobs:
+  files:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  guarded:
+    name: Guarded
+    needs:
+      - files
+    if: \${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULT: \${{ needs.files.result }}
+        run: |
+          if [ "$RESULT" != success ]; then
+            exit 1
+          fi
+`;
+    const required = new Set(["Guarded"]);
+    expect(Object.fromEntries(unguardedRequiredJobs(workflow, required))).toEqual({ guarded: [] });
+    // YAML reads a list at the indentation of its key as that key's value; read as no value, the job would need nothing and go unchecked.
+    const compact = workflow.replace("      - files\n", () => "    - files\n");
+    expect(compact).not.toBe(workflow);
+    expect(() => unguardedRequiredJobs(compact, required)).toThrow("a list at the indentation of its key");
+    // YAML joins the lines of a folded block scalar into one: with a comment as its first line, the guard runs as one comment.
+    const folded = workflow.replace(
+      "        run: |\n",
+      () => "        run: >\n          # stop unless the files were fetched\n",
+    );
+    expect(folded).not.toBe(workflow);
+    expect(() => unguardedRequiredJobs(folded, required)).toThrow("a folded block scalar");
   });
 
   it("read the workflows named *.yaml as well as *.yml, which GitHub runs too", () => {

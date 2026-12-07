@@ -7,9 +7,11 @@
 // given an empty ID, so the consuming job's first step stops it unless the ID is a number, and nothing may skip that step, let the job go
 // on after it failed or make it run something else than its script (guardStepProblems). GitHub finds an action's owner and repository
 // whatever their letter case, so the actions are recognised in any letter case and with any ref, and fail on a ref that is not a full
-// commit SHA; and a line that names download-artifact outside a step that the test checks, such as a uses: written as a block scalar, fails
-// too. Each check is also tested on a broken example. The workflows are read as text (tests/unit/workflows.ts), by a reader that throws on
-// what it cannot read. The shared workflows (codeql.yml and scorecard.yml) are also checked, in all five repositories, by
+// commit SHA; the action reads its inputs in any letter case, and so does the test (stepInputs); and a line that names download-artifact
+// outside a step that the test checks, such as a uses: written as a block scalar, fails too. Every step's uses: must name an action of a
+// GitHub repository in the form in which the tests recognise one, never a local action or a Docker image, inside which no check looks
+// (FU-41). Each check is also tested on a broken example. The workflows are read as text (tests/unit/workflows.ts), by a reader that throws
+// on what it cannot read. The shared workflows (codeql.yml and scorecard.yml) are also checked, in all five repositories, by
 // .github/supply-chain/test_shared_workflows.py, with the SHA-256 of codeql.yml's SARIF files and its CodeQL caches.
 
 import { describe, expect, it } from "vitest";
@@ -30,6 +32,7 @@ import {
   matrixLines,
   matrixValues,
   shellVariableSet,
+  stepInputs,
   stepKeys,
   stepMapping,
   stepRanges,
@@ -53,7 +56,7 @@ function actionRef(step: string[], repository: string): string | undefined {
   return match?.[1]?.toLowerCase() === repository ? match[2] : undefined;
 }
 
-/** download-artifact's inputs that choose artifacts by name, or from another run or repository. */
+/** download-artifact's inputs that choose artifacts by name, or from another run or repository, in any letter case (stepInputs). */
 const refusedInputs: ReadonlyMap<string, string> = new Map([
   ["name", "downloads an artifact by its name, which a later upload in the same run can take over"],
   ["pattern", "downloads the artifacts whose names match a pattern, which later uploads in the same run can take over"],
@@ -158,7 +161,7 @@ function downloadProblems(workflow: string): Map<string, string[]> {
       const problems: string[] = [];
       result.set(`${job}, step ${index + 1}`, problems);
       if (!fullSha.test(ref)) problems.push(notPinned);
-      const inputs = stepMapping(step, "with");
+      const inputs = stepInputs(step);
       for (const [input, reason] of refusedInputs) if (inputs.has(input)) problems.push(`${reason} (${input}:)`);
       const ids = inputs.get("artifact-ids");
       const source = ids === undefined ? undefined : neededOutputs(ids, job, body);
@@ -203,6 +206,56 @@ function uncheckedDownloadLines(workflow: string): string[] {
   }
   return found;
 }
+
+/**
+ * Why a step's `uses:` is not an action of a GitHub repository written as `<owner>/<repository>[/<path>]@<ref>`, with one `/` between its
+ * parts and none of them empty, if it is not (FU-41; docs/AGENTS.md §6 allows only GitHub's own actions, pinned). The checks of this test
+ * and of ubuntu-packages-lock.test.ts recognise the actions they check only in that form. GitHub runs a local action (`./…` or `.\…` from
+ * the checked-out files, `$/…` from the workflow's own repository) and a Docker image (`docker://…`) without any of the checks looking
+ * inside, so either could download an artifact by its name; and by the runner's source it takes `\` for `/` and leaves empty parts out
+ * (actions/runner, src/Sdk/WorkflowParser/Conversion/WorkflowTemplateConverter.cs), so `actions\download-artifact@…` runs
+ * download-artifact in a spelling that the checks would not recognise. A repository whose name ends in `.git` is refused too: the checks do
+ * not take it for the repository, and nobody has shown how GitHub resolves such a name. The checks here match any path in a repository, so
+ * a path part that is `.` or `..`, which the shared test refuses for the paths of CodeQL's actions, changes nothing for them.
+ */
+function usesProblem(uses: string): string | undefined {
+  if (/^(?:\.[/\\]|\$\/)/.test(uses)) return "a local action, inside which no check looks";
+  if (/^docker:\/\//i.test(uses)) return "a Docker image, inside which no check looks";
+  const name = /^([A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.-]+)+)@[^\s@]+$/.exec(uses)?.[1];
+  if (name === undefined)
+    return "not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the checks recognise an action";
+  if (/\.git$/i.test(name.split("/")[1] ?? ""))
+    return "a repository whose name ends in .git, which the checks do not take for the repository";
+  return undefined;
+}
+
+/** Each step of a workflow whose uses: usesProblem refuses, by job and step, and how many steps with a uses: it read. */
+function usesProblems(workflow: string): { problems: string[]; read: number } {
+  const problems: string[] = [];
+  let read = 0;
+  for (const [job, body] of jobBodies(workflow))
+    jobSteps(body).forEach((step, index) => {
+      const uses = stepKeys(step).get("uses");
+      if (uses === undefined) return;
+      read++;
+      const problem = usesProblem(uses.value);
+      if (problem !== undefined) problems.push(`${job}, step ${index + 1}: ${uses.value}: ${problem}`);
+    });
+  return { problems, read };
+}
+
+describe("the actions that the workflows use", () => {
+  it("are, in every step, actions of GitHub repositories in the form the checks recognise, never local actions or Docker images", () => {
+    for (const [name, text] of workflows()) {
+      const { problems, read } = usesProblems(text);
+      expect(problems, name).toEqual([]);
+      // Every uses: of the workflow is a step's that the check read: one that it did not read, such as a job's, which calls a reusable
+      // workflow, fails here instead of passing unchecked.
+      const lines = workflowLines(text).filter((line) => /^ *(?:- )?uses:/.test(line)).length;
+      expect(read, `${name}: the steps whose uses: the check read, of ${lines} lines with a uses:`).toBe(lines);
+    }
+  });
+});
 
 describe("the artifacts that jobs hand each other", () => {
   it("are downloaded, in every workflow, by the ID that the upload of a job they need reported, never by a name", () => {
@@ -493,15 +546,34 @@ describe("the checks of the downloads themselves, on actions named in other ways
     }
   });
 
+  it("read the inputs of download-artifact in any letter case, as the action does", () => {
+    // The runner hands each input to the action as INPUT_<NAME>, the name in upper case: download-artifact reads these as its own.
+    for (const [spelling, input] of [
+      ["Name", "name"],
+      ["PATTERN", "pattern"],
+      ["GitHub-Token", "github-token"],
+      ["Repository", "repository"],
+      ["Run-ID", "run-id"],
+    ] as const) {
+      const text = inserted(guardedDownload, download, `          ${spelling}: x\n`);
+      expect(Object.fromEntries(downloadProblems(text)), spelling).toEqual({
+        "use, step 2": [`${refusedInputs.get(input)} (${input}:)`],
+      });
+    }
+    const ids = guardedDownload.replace("          artifact-ids: ", () => "          Artifact-IDs: ");
+    expect(ids).not.toBe(guardedDownload);
+    expect(Object.fromEntries(downloadProblems(ids))).toEqual({ "use, step 2": [] });
+  });
+
   it("find a line that names download-artifact outside a step they check", () => {
     expect(uncheckedDownloadLines(guardedDownload)).toEqual([]);
     // A uses: written as a block scalar, which the reader does not take as the action, while GitHub runs it as one.
-    const folded = guardedDownload.replace(
+    const block = guardedDownload.replace(
       download,
-      `      - uses: >-\n          actions/download-artifact@${sha}\n        with:\n          name: package\n`,
+      `      - uses: |-\n          actions/download-artifact@${sha}\n        with:\n          name: package\n`,
     );
-    expect(Object.fromEntries(downloadProblems(folded))).toEqual({});
-    expect(uncheckedDownloadLines(folded)).toEqual([`use: actions/download-artifact@${sha}`]);
+    expect(Object.fromEntries(downloadProblems(block))).toEqual({});
+    expect(uncheckedDownloadLines(block)).toEqual([`use: actions/download-artifact@${sha}`]);
     // Anywhere else but in a comment, in the workflow or in a job.
     const elsewhere = inserted(
       inserted(guardedDownload, places.workflow, "env:\n  STEP: Actions/Download-Artifact # the one to use\n"),
@@ -516,7 +588,8 @@ describe("the checks of the downloads themselves, on actions named in other ways
 });
 
 describe("the checks of the guards themselves, on broken examples", () => {
-  // Each way to keep a guard from stopping its job: where its lines go, the lines, and the problem that the checks report.
+  // Each way to keep a guard from stopping its job: where its lines go, the lines, and the problem that the checks report. The variables
+  // count in any letter case, because Windows reads their names so.
   const breaks: Array<[keyof typeof places, string, string]> = [
     ["step", `        if: \${{ github.event_name == 'push' }}\n`, guardHasIf],
     ["step", "        continue-on-error: true\n", guardContinuesOnError],
@@ -533,6 +606,14 @@ describe("the checks of the guards themselves, on broken examples", () => {
       shellVariableSet("SHELLOPTS"),
     ],
     ["job", `    env: \${{ fromJSON(vars.ENVIRONMENT) }}\n`, envFromExpression],
+    ["workflow", "env:\n  bash_env: /etc/hostname\n", shellVariableSet("BASH_ENV")],
+    ["job", "    env:\n      Shellopts: noexec\n", shellVariableSet("SHELLOPTS")],
+    ["env", "          Bash_Env: /etc/hostname\n", shellVariableSet("BASH_ENV")],
+    [
+      "job",
+      "    container:\n      image: ubuntu:24.04\n      env:\n        shellopts: noexec\n",
+      shellVariableSet("SHELLOPTS"),
+    ],
   ];
 
   it("find every way to keep a download's guard from stopping its job", () => {
@@ -553,8 +634,42 @@ describe("the checks of the guards themselves, on broken examples", () => {
 
 describe("the workflow reader, on what it cannot read", () => {
   const guardEnd = "              exit 1\n              ;;\n          esac\n";
+  const guardRun = "        run: |\n";
+  const steps = guardedDownload.split("\n");
+  const useSteps = steps.lastIndexOf("    steps:");
   // Each one is read by YAML parsers otherwise than by this reader, or shows otherwise than it is read; the reader must throw.
   const unreadable: Array<[string, string]> = [
+    // YAML joins the lines of a folded block scalar into one: a guard whose first line is a comment runs as one comment, and exits 0.
+    ...[">", ">-", ">+", ">2", ">-2", ">2+"].map((indicator): [string, string] => [
+      `a folded block scalar (${indicator})`,
+      guardedDownload.replace(guardRun, () => `        run: ${indicator}\n`),
+    ]),
+    [
+      "a folded guard whose first line is a comment",
+      guardedDownload.replace(guardRun, () => "        run: >\n          # stop unless the ID is a number\n"),
+    ],
+    [
+      "a uses: as a folded block scalar",
+      guardedDownload.replace(
+        `      - uses: actions/download-artifact@${sha} # v8.0.2\n`,
+        () => `      - uses: >-\n          actions/download-artifact@${sha}\n`,
+      ),
+    ],
+    [
+      "a list item as a folded block scalar",
+      guardedDownload.replace("    needs: build\n", "    needs:\n      - >-\n        build\n"),
+    ],
+    // YAML reads a list at the indentation of its key as that key's value; this reader would read no value.
+    [
+      "a list at the indentation of its key (needs:)",
+      guardedDownload.replace("    needs: build\n", "    needs:\n    - build\n"),
+    ],
+    [
+      "a list at the indentation of its key (steps:)",
+      [...steps.slice(0, useSteps + 1), ...steps.slice(useSteps + 1).map((line) => line.replace(/^ {2}/, ""))].join(
+        "\n",
+      ),
+    ],
     ["a quoted key", inserted(guardedDownload, places.step, `        "if": \${{ false }}\n`)],
     ["an explicit key", inserted(guardedDownload, places.step, `        ? if\n        : \${{ false }}\n`)],
     ["a space before a key's colon", inserted(guardedDownload, places.job, "    continue-on-error : true\n")],
@@ -602,5 +717,48 @@ describe("the workflow reader, on what it cannot read", () => {
     const crlf = guardedDownload.replace(/\n/g, "\r\n");
     expect(workflowLines(crlf)).toEqual(workflowLines(guardedDownload));
     expect(Object.fromEntries(downloadProblems(crlf))).toEqual({ "use, step 2": [] });
+  });
+});
+
+describe("the check of the actions that steps use, on broken examples", () => {
+  const download = `      - uses: actions/download-artifact@${sha} # v8.0.2\n`;
+  const local = "a local action, inside which no check looks";
+  const docker = "a Docker image, inside which no check looks";
+  const form =
+    "not <owner>/<repository>[/<path>]@<ref> with one / between its parts, the form in which the checks recognise an action";
+  const dotGit = "a repository whose name ends in .git, which the checks do not take for the repository";
+
+  it("find a local action, a Docker image, and an action in a spelling that the checks would not recognise", () => {
+    expect(usesProblems(guardedDownload)).toEqual({ problems: [], read: 2 });
+    // GitHub finds an action's owner and repository in any letter case, and so do the checks.
+    const spelled = guardedDownload.replace(download, () => `      - uses: Actions/Download-Artifact@${sha}\n`);
+    expect(usesProblems(spelled)).toEqual({ problems: [], read: 2 });
+    const cases: Array<[string, string]> = [
+      ["./.github/actions/download", local],
+      [".\\.github\\actions\\download", local],
+      ["$/.github/actions/download", local],
+      ["docker://docker.io/library/alpine:3.22", docker],
+      ["DOCKER://docker.io/library/alpine:3.22", docker],
+      // By the runner's source, GitHub takes \ for / and leaves empty parts out, so each of these is download-artifact.
+      [`actions\\download-artifact@${sha}`, form],
+      [`actions//download-artifact@${sha}`, form],
+      [`/actions/download-artifact@${sha}`, form],
+      [`actions/download-artifact/@${sha}`, form],
+      ["actions/download-artifact", form],
+      // A repository whose name ends in .git, which the checks do not take for the repository.
+      [`actions/download-artifact.git@${sha}`, dotGit],
+      [`actions/download-artifact.GIT@${sha}`, dotGit],
+    ];
+    for (const [uses, problem] of cases) {
+      const text = guardedDownload.replace(download, () => `      - uses: ${uses}\n`);
+      expect(text, uses).not.toBe(guardedDownload);
+      expect(usesProblems(text), uses).toEqual({ problems: [`use, step 2: ${uses}: ${problem}`], read: 2 });
+    }
+    // A uses: written as a literal block scalar, which GitHub reads as the action on its line.
+    const block = guardedDownload.replace(
+      download,
+      () => `      - uses: |-\n          actions/download-artifact@${sha}\n`,
+    );
+    expect(usesProblems(block)).toEqual({ problems: [`use, step 2: |-: ${form}`], read: 2 });
   });
 });

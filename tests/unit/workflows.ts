@@ -1,12 +1,15 @@
 // The workflows of .github/workflows, read as text for the unit tests that check them (ubuntu-packages-lock.test.ts and
 // workflow-artifacts.test.ts), without a YAML parser: the plain layout that these workflows use, two spaces per level, `key: value`, lists
-// as `[a, b]` or `- a`, block scalars (`|`, `>`), `{}`, plain and quoted values, comments. The reader fails closed (FU-36): it throws on
-// every line outside a block scalar that is not in that layout (a quoted or explicit key, a space before a key's colon, a flow mapping
-// other than `{}`, an anchor, an alias, a tag, a merge key, a value continued on the next line, an escape in a double-quoted value), and,
-// anywhere, on a character that YAML parsers may read as a line break or that does not show: every control character but the line feed
-// (a tab, or a carriage return that does not end a line), every format character, the line and paragraph separators, and every space but
-// ASCII's. So a workflow that it would misread fails a test instead of passing unchecked, and a test that uses it also checks that it still
-// finds what it must.
+// as `[a, b]` or `- a` indented below their key, literal block scalars (`|`), `{}`, plain and quoted values, comments. The reader fails
+// closed (FU-36, FU-41): it throws on every line outside a literal block scalar that is not in that layout (a quoted or explicit key, a
+// space before a key's colon, a flow mapping other than `{}`, an anchor, an alias, a tag, a merge key, a value continued on the next line,
+// an escape in a double-quoted value), on a folded block scalar (`>`, whose lines YAML joins into one), on a list at the indentation of the
+// key whose value it is (which YAML reads as that value, and this reader would not), and, anywhere, on a character that YAML parsers may
+// read as a line break or that does not show: every control character but the line feed (a tab, or a carriage return that does not end a
+// line), every format character, the line and paragraph separators, and every space but ASCII's. So a workflow that it would misread
+// fails a test instead of passing unchecked, and a test that uses it also checks that it still finds what it must. Names that GitHub
+// reads in any letter case are compared without it: the inputs of a step (stepInputs) and the variables that change how a guard runs
+// (guardStepProblems).
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -51,8 +54,15 @@ export function keyOf(line: string): { indent: number; key: string; value: strin
  */
 const refusedCharacter = /(?![\n ])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}]/u;
 
-/** A block scalar's indicator, `|` or `>`, with or without `-` or `+`: this reader reads no indentation indicator and no comment after it. */
-const blockScalar = /^[|>][-+]?$/;
+/** A literal block scalar's indicator, `|` with or without `-` or `+`: this reader reads no indentation indicator and no comment after it. */
+const blockScalar = /^\|[-+]?$/;
+
+/**
+ * A folded block scalar's indicator, `>` with or without `-`, `+` or an indentation indicator, which this reader refuses: YAML joins the
+ * lines of a folded block scalar into one, while this reader would read them one by one, so a guard whose first line is a comment would
+ * read as a check here and run as one comment (the security review of bayan-desktop#27; FU-41).
+ */
+const foldedScalar = /^>/;
 
 /** A comment after a value, or nothing. */
 const commentOrNothing = /^(?: +#.*)?$/;
@@ -98,13 +108,16 @@ function checkValue(value: string, where: string): void {
 
 /**
  * The lines of a workflow, a carriage return before a line feed removed, after checking that this reader reads every one of them as YAML
- * does: throws, naming the line, on a character that YAML parsers may read as a line break or that does not show, and on a line outside a
- * block scalar that is not blank, a comment, a key with a value that this reader reads, or a list item.
+ * does: throws, naming the line, on a character that YAML parsers may read as a line break or that does not show, on a folded block
+ * scalar, on a list item at the indentation of the key whose value it is, and on a line outside a literal block scalar that is not blank,
+ * a comment, a key with a value that this reader reads, or a list item.
  */
 export function workflowLines(workflow: string): string[] {
   const lines = workflow.replace(/\r\n/g, "\n").split("\n");
   // The indent of the key whose block scalar the lines below belong to, while they do.
   let scalarOf: number | undefined;
+  // The indent of the last key whose value is below it (nothing but a comment after its colon), until the next line with content.
+  let parent: number | undefined;
   lines.forEach((line, index) => {
     const where = `line ${index + 1}`;
     const refused = refusedCharacter.exec(line)?.[0];
@@ -119,6 +132,13 @@ export function workflowLines(workflow: string): string[] {
     }
     const rest = line.slice(indent);
     if (rest === "" || rest.startsWith("#")) return;
+    // YAML reads a list at the indentation of the key above it as that key's value (`needs:` with `- engine` below it, at its indent),
+    // while this reader takes the value of a key from the lines indented deeper than it, and would read no value at all.
+    if (parent !== undefined && indent === parent && rest.startsWith("- "))
+      throw new Error(
+        `${where}: a list at the indentation of its key, which this reader does not read as its value: ${rest}`,
+      );
+    parent = undefined;
     const match = keyLine.exec(line);
     if (match === null) {
       if (!rest.startsWith("- ")) throw new Error(`${where}: a line this reader cannot read: ${rest}`);
@@ -126,8 +146,13 @@ export function workflowLines(workflow: string): string[] {
       return;
     }
     const [, spaces = "", dash = "", , value = ""] = match;
+    if (foldedScalar.test(value))
+      throw new Error(
+        `${where}: a folded block scalar (${value.trim()}), whose lines YAML joins into one; write a literal one (|)`,
+      );
     if (blockScalar.test(value.trimEnd())) scalarOf = spaces.length + dash.length;
     else if (value.trim() !== "" && !value.startsWith("#")) checkValue(value, where);
+    else parent = spaces.length + dash.length;
   });
   return lines;
 }
@@ -316,7 +341,10 @@ export const guardContinuesOnError =
 export const guardHasShell = "its first step has a shell: of its own, which can run something else than its script";
 export const defaultShell = (where: "the job" | "the workflow"): string =>
   `${where} sets defaults: run: shell:, which can run something else than the first step's script`;
-/** The variables with which bash runs other code before a script, or reads it without running it. */
+/**
+ * The variables with which bash runs other code before a script, or reads it without running it, found in any letter case (setsKey). No
+ * guard of these workflows runs Node.js, so NODE_OPTIONS, which bayan-core's Node.js guards refuse, is not among them.
+ */
 export const shellVariables: ReadonlyMap<string, string> = new Map([
   ["BASH_ENV", "runs the file that it names before the script"],
   ["SHELLOPTS", "reads the script without running it (noexec)"],
@@ -326,8 +354,13 @@ export const shellVariableSet = (variable: string): string =>
 export const envFromExpression =
   "an env: that reaches its first step comes from an expression, whose variables this reader cannot see";
 
-/** Whether any of `lines` is a key `key`, at any depth. */
-const setsKey = (lines: string[], key: string): boolean => lines.some((line) => keyOf(line)?.key === key);
+/**
+ * Whether any of `lines` is a key `key`, in any letter case, at any depth. Windows reads the names of environment variables in any letter
+ * case (actions/runner, src/Runner.Common/Util/VarUtil.cs, EnvironmentVariableKeyComparer), so there `bash_env:` sets BASH_ENV; on Linux
+ * and macOS, and for `shell`, a keyword that GitHub reads only as written, another letter case only refuses more.
+ */
+const setsKey = (lines: string[], key: string): boolean =>
+  lines.some((line) => keyOf(line)?.key.toUpperCase() === key.toUpperCase());
 
 /** The lines of a job's body apart from the inputs that a step gives its action (below `with:`), which reach no shell, and block scalars. */
 function settingLines(body: string[]): string[] {
@@ -344,9 +377,9 @@ function settingLines(body: string[]): string[] {
  * What can keep a job's first step, its guard, from stopping the job, apart from GitHub skipping the job: `continue-on-error:` on the job
  * lets a run pass although the job failed; an `if:` of the step's own can skip it, and its `continue-on-error:` lets the job go on after it
  * failed; a `shell:` of its own, or the job's or the workflow's `defaults: run: shell:`, can run something else than its script; and
- * BASH_ENV or SHELLOPTS in an `env:` that reaches it (the workflow's, or any in the job but an action's inputs: its own, its steps', its
- * container's) makes bash run other code first, or read the script without running it. An `env:` that reaches it and comes from an
- * expression (the workflow's, the job's, the step's or the container's) hides its variables from this reader.
+ * BASH_ENV or SHELLOPTS, in any letter case, in an `env:` that reaches it (the workflow's, or any in the job but an action's inputs: its
+ * own, its steps', its container's) makes bash run other code first, or read the script without running it. An `env:` that reaches it
+ * and comes from an expression (the workflow's, the job's, the step's or the container's) hides its variables from this reader.
  */
 export function guardStepProblems(workflow: string, body: string[]): string[] {
   const problems: string[] = [];
@@ -424,10 +457,25 @@ export function stepMapping(step: string[], key: string): Map<string, string> {
   return entry === undefined ? new Map() : mappingBelow(step, entry.index);
 }
 
-/** A step's script: the value of its run: key, or the lines of the block below it, each trimmed; comment lines are left out. */
+/**
+ * The inputs that a step gives its action (below `with:`), by their names in lower case: the runner hands each input to the action as the
+ * environment variable INPUT_<NAME>, the name in upper case (actions/runner, src/Runner.Worker/Handlers/Handler.cs,
+ * AddInputsToEnvironment), so the action reads `Name:` as `name:`. GitHub refuses two keys of a mapping that differ only in letter case
+ * (TemplateReader.cs, "already defined"), so a workflow that it runs has at most one input of each name.
+ */
+export function stepInputs(step: string[]): Map<string, string> {
+  return new Map([...stepMapping(step, "with")].map(([name, value]) => [name.toLowerCase(), value]));
+}
+
+/**
+ * A step's script: the value of its run: key, or the lines of the literal block scalar below it, each trimmed; comment lines are left out.
+ * Throws for a folded block scalar, whose lines YAML joins into one, which workflowLines refuses too.
+ */
 export function stepScript(step: string[]): string[] {
   const run = stepKeys(step).get("run");
   if (run === undefined) return [];
-  if (!/^[|>][-+]?$/.test(run.value)) return [run.value];
+  if (foldedScalar.test(run.value))
+    throw new Error(`a run: script as a folded block scalar, whose lines YAML joins into one: ${run.value}`);
+  if (!blockScalar.test(run.value)) return [run.value];
   return linesBelow(step, run.index).map((line) => line.trim());
 }
