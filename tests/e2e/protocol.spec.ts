@@ -15,6 +15,29 @@ const update = "The app was updated while this page was open. Reload the page to
 /** Long enough for the app to have sent anything it was going to send after the last answer. */
 const quietMs = 1_000;
 
+/**
+ * The console errors that WebKit build 2413 (Playwright 1.66.1) prints after a reload for a script and a stylesheet that carry integrity
+ * hashes: it revalidates both files, gets 304 Not Modified, and checks the 304's empty body against the hash ("Content length: (no
+ * content)"), while it still runs the script and applies the stylesheet from its cache. Build 2388 (Playwright 1.65.1), Chromium 161 and
+ * Firefox 162.0.1 print nothing. A minimal page outside the app (a module script and a stylesheet with integrity hashes, served with an
+ * ETag and no-cache, then location.reload()) gives the same messages in WebKit 2413 only, also with a strong ETag or with Cache-Control
+ * immutable, and none without the integrity attributes (DEP-2026-12, bayan-web). Exactly these messages, for exactly the page's own two
+ * files as the page names them, are let through in WebKit after the reload, and nothing else; remove this once Playwright ships a WebKit
+ * without the regression.
+ */
+function webkitRevalidationMessages(files: {
+  script: string;
+  scriptHash: string;
+  sheet: string;
+  sheetHash: string;
+}): string[] {
+  const failed = (kind: string, url: string, hash: string) =>
+    `Cannot load ${kind} ${url}. Failed integrity metadata check. Content length: (no content), Expected content length: 0, Expected metadata: ${hash}`;
+  return [failed("script", files.script, files.scriptHash), failed("stylesheet", files.sheet, files.sheetHash)].flatMap(
+    (message) => [`console error: ${message}`, `console error: Failed to load resource: ${message}`],
+  );
+}
+
 /** Waits until the engine's worker is gone: the app terminated it. */
 async function expectWorkerTerminated(page: Page): Promise<void> {
   await expect.poll(() => page.workers().length).toBe(0);
@@ -57,6 +80,7 @@ test("hello offers protocol version 1, names the system the browser runs on, and
 
 test("after unsupported_protocol_version the app shows the update prompt, announced, with a button that reloads the page", async ({
   page,
+  browserName,
 }) => {
   const problems = await collectProblems(page);
   // An app that offers only protocol version 0, as an old deployment's would: the v1 engine refuses its hello (spec §14.1 item 3).
@@ -73,11 +97,54 @@ test("after unsupported_protocol_version the app shows the update prompt, announ
   await expectWorkerTerminated(page);
   await page.waitForTimeout(quietMs);
   expect(await sentTypes(page)).toEqual(["hello"]);
+  // Nothing went wrong before the reload.
+  expect(await problems()).toEqual([]);
   // The button reloads the page, which is how a browser that holds files of two deployments gets the new ones.
+  const files = await page.evaluate(() => {
+    const script = document.querySelector<HTMLScriptElement>('script[type="module"][src]');
+    const sheet = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"][href]');
+    return { script: script?.src, scriptHash: script?.integrity, sheet: sheet?.href, sheetHash: sheet?.integrity };
+  });
+  const engineFiles: string[] = [];
+  page.on("response", (response) => {
+    const path = new URL(response.url()).pathname;
+    // A full answer, or a 304 that confirms the browser's copy (Firefox revalidates the engine's files); the app checks either against
+    // the hashes built into it before it starts the worker.
+    if (path.startsWith("/assets/engine-") && (response.status() === 200 || response.status() === 304)) {
+      engineFiles.push(path.replace(/^\/assets\/engine-[0-9a-f]{16}\//, ""));
+    }
+  });
   await page.evaluate(() => Object.assign(globalThis, { __beforeReload: true }));
   await Promise.all([page.waitForEvent("load"), reload.click()]);
   expect(await page.evaluate(() => "__beforeReload" in globalThis)).toBe(false);
-  expect(await problems()).toEqual([]);
+  // The reloaded page ran its script (the app started again, and the engine refused its hello again), applied its stylesheet (only
+  // styles.css sets the body's margin to 0 and its font size to 14px) and fetched the engine's files again.
+  await expect(page.locator(".document-view")).toHaveAttribute("data-engine-state", "failed", { timeout: 30_000 });
+  await expect(status).toHaveText(update);
+  expect(
+    await page.evaluate(() => {
+      const style = getComputedStyle(document.body);
+      return { margin: style.margin, fontSize: style.fontSize };
+    }),
+  ).toEqual({ margin: "0px", fontSize: "14px" });
+  await expect
+    .poll(() => [...new Set(engineFiles)].sort())
+    .toEqual(["bayan-worker.js", "bayan_wasm.js", "bayan_wasm_bg.wasm"]);
+  const { script, scriptHash, sheet, sheetHash } = files;
+  // An element without the attribute gives undefined or "", and both fail here.
+  if (!script || !scriptHash || !sheet || !sheetHash) {
+    throw new Error("the page has no module script or no stylesheet with an integrity hash");
+  }
+  const allowed = browserName === "webkit" ? webkitRevalidationMessages({ script, scriptHash, sheet, sheetHash }) : [];
+  const afterReload = await problems();
+  if (afterReload.some((problem) => allowed.includes(problem))) {
+    test.info().annotations.push({
+      type: "known WebKit regression",
+      description:
+        "WebKit 2413 reported its failed integrity check of the 304 revalidations of the page's script and stylesheet",
+    });
+  }
+  expect(afterReload.filter((problem) => !allowed.includes(problem))).toEqual([]);
 });
 
 test("after any other refusal of hello the app stops with the stop message, without a new hello or the update prompt", async ({
