@@ -29,7 +29,7 @@
 set -euo pipefail
 
 NODE_VERSION=24.22.3 # LTS security release of 2026-11-10 (high-severity fixes in HTTP/2, TLS and the HTTP parser); must equal .nvmrc
-PLAYWRIGHT_VERSION=1.65.1 # must equal @playwright/test in package.json; the browser builds below belong to this version
+PLAYWRIGHT_VERSION=1.66.1 # must equal @playwright/test in package.json; the browser builds below belong to this version
 APT_SNAPSHOT=20261116T000000Z # Ubuntu archive as of 2026-11-16 00:00 UTC: the snapshot of deps/ubuntu-packages.lock (a test keeps them equal)
 
 # SHA-256 of each Node.js download, from nodejs.org's SHASUMS256.txt for v24.22.3, whose signature by a Node.js release key was checked.
@@ -42,32 +42,33 @@ node_sha256() {
   esac
 }
 
-# SHA-256 and URL of every browser archive Playwright 1.65.1 may download on a supported platform (ffmpeg excluded: no test
-# records video). Unless marked otherwise, each hash was read from the publisher and confirmed identical on npmmirror on 2026-11-20.
+# SHA-256 and URL of every browser archive Playwright 1.66.1 may download on a supported platform (ffmpeg excluded: no test
+# records video). Unless marked otherwise, each hash was read from the publisher and confirmed identical on npmmirror on 2026-12-24.
 BROWSER_PINS='
 # Ubuntu 24.04, x86-64
-77a6442fd3c8acd3bef9e1067fc26f5ef464277d22f0e8cb58dc3e4077a3e458  https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
-189ce3e09c61776010ab8a7cbffaa016b8b1914d3c9b50cb5ab6d0c5db4c368f  https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-ubuntu-24.04.zip
-4375ca56620d92f4bc8710b6f0cddc8afd2f50c4cca616a50355d63d715c7803  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-ubuntu-24.04.zip
+5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430  https://cdn.playwright.dev/builds/cft/161.0.8219.4/linux64/chrome-headless-shell-linux64.zip
+9f77ed29d3605342ea3af5d9a39b900ca6d187ab56bd7dd2f0fcbbadc7d06324  https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1589/firefox-ubuntu-24.04.zip
+16c5b6a01d0208bb79e554f0d18d43099c98530ad0598f3b594e71e759c801ea  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2413/webkit-ubuntu-24.04.zip
 # macOS, Intel and Apple Silicon (the Chromium headless shell and Firefox are the same build on every macOS version)
-89c56fb080ab4e9ba76656d5669af2b2dfc313c11434871e8f4e351c08a5ffca  https://cdn.playwright.dev/builds/cft/159.0.8154.6/mac-x64/chrome-headless-shell-mac-x64.zip
-b08e7beaf02a19e2ee5ed6955f9c3853ab9176cd5bb57ba87afbb82e9f81cc29  https://cdn.playwright.dev/builds/cft/159.0.8154.6/mac-arm64/chrome-headless-shell-mac-arm64.zip
-f31ac41e6450c5c9040fc7290f3da8a6a5f5672b0075f18b37cbd28fbf95ad36  https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-mac.zip
-9691b4a07405d8faf8a44f6378d66db480d36159d9e9c4ed1d6066687697e1f2  https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-mac-arm64.zip
-# WebKit on macOS 14 (revision 2251, unchanged since Playwright 1.63.0) and macOS 15 (revision 2388)
+92462e2436870bcefffb92ddcfc02d3f6132cd121761d48aa97819ba984b321a  https://cdn.playwright.dev/builds/cft/161.0.8219.4/mac-x64/chrome-headless-shell-mac-x64.zip
+e83e1a940a6cda44cdc72a07c85da0452997723018761cf560de28cb7d3535c7  https://cdn.playwright.dev/builds/cft/161.0.8219.4/mac-arm64/chrome-headless-shell-mac-arm64.zip
+07b3298c2a51fdc8a7cb3816345f19005166f577b389df193c2f806468ec036c  https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1589/firefox-mac.zip
+1d48210153238e1bee32531866cb920199d3acadc88abe8e17f3a8bdea9392e1  https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1589/firefox-mac-arm64.zip
+# WebKit on macOS 14 (revision 2251, unchanged since Playwright 1.63.0) and macOS 15 (revision 2413)
 50ce5d7004274b01b106dda5ceee6703013b7bd0d0384457cd93a524ced34202  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2251/webkit-mac-14.zip
 2754eca5bab8773a6b1315528e7d8f342977ace799b3a91314e1be0cb324ee49  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2251/webkit-mac-14-arm64.zip
-c1220c739a2dbb6450059bfd678d5f5057e807d1d004464ef890ee1e6a9db727  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-mac-15.zip
-50b4238e145b8018e48aacefc15e9b3a43fafd18eee42ed4cb29a2e5c5a2e385  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-mac-15-arm64.zip
-# WebKit on macOS 26 and later (revision 2388). NOT INDEPENDENTLY CONFIRMED: npmmirror does not mirror WebKit for macOS 26 (on
-# 2026-11-20 its lists for revisions 2359 and 2388 ended at mac-15), so these two are confirmed only across the two serving systems
-# Microsoft runs: its download service and its separate CDN storage (cdn.playwright.dev/builds/..., which serves them directly).
+2fc8ce6c7db5b61c428028486ff1976c68174913d6ab1df33e59fc7a995148b7  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2413/webkit-mac-15.zip
+2f8f07eee3a47d32d04631d8c1ee6eb45897634541bb374aedc33aff67bd770b  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2413/webkit-mac-15-arm64.zip
+# WebKit on macOS 26 and later (revision 2413). NOT INDEPENDENTLY CONFIRMED: npmmirror does not mirror WebKit for macOS 26 (on
+# 2026-12-24 its lists for revisions 2388 and 2413 ended at mac-15, and it answered 404 for these two files), so these two are
+# confirmed only across the two serving systems Microsoft runs: its download service and its separate CDN storage
+# (cdn.playwright.dev/builds/..., which serves them directly).
 # Re-check them in the monthly dependency session (owner decision, 2026-10-04), and look for another independent copy.
-43603b6130fc1341e02b87dde0d635f02b6d2defb90bc4f4e4b4a2d101900872  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-mac-26.zip
-d3cc730027105a014d0cbf53925bd7eababbdf8dbccbb4a3a1713c5f631dbcaf  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-mac-26-arm64.zip
+ab42a5d279a4c283edee710c8d0211b6315ed24739e98ce62d14fc4387fc50b5  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2413/webkit-mac-26.zip
+33342756fbc4a5252ba0d0ca3a8d98fd6ede82f4abad7bdef6b3196b3832cecf  https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2413/webkit-mac-26-arm64.zip
 '
 
-# Ubuntu 24.04 packages the browsers need: Playwright 1.65.1's own lists (fonts and tools, Chromium, Firefox, WebKit), merged.
+# Ubuntu 24.04 packages the browsers need: Playwright 1.66.1's own lists (fonts and tools, Chromium, Firefox, WebKit), merged.
 # Each one must also be a requested package of deps/ubuntu-packages.lock (a test checks it): add a new one there too, with the lock
 # command, or CI's container would lack it and this script would fall back to apt there.
 APT_PACKAGES='
