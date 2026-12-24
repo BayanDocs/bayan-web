@@ -28,16 +28,16 @@
 # run by a different organization. Pin a hash only when both agree, and record any archive that has no independent copy yet.
 set -euo pipefail
 
-NODE_VERSION=24.22.3 # LTS security release of 2026-11-10 (high-severity fixes in HTTP/2, TLS and the HTTP parser); must equal .nvmrc
+NODE_VERSION=24.24.0 # LTS security release, published 2026-12-09 (high-severity fixes in HTTP/2, TLS and crypto); must equal .nvmrc
 PLAYWRIGHT_VERSION=1.66.1 # must equal @playwright/test in package.json; the browser builds below belong to this version
 APT_SNAPSHOT=20261116T000000Z # Ubuntu archive as of 2026-11-16 00:00 UTC: the snapshot of deps/ubuntu-packages.lock (a test keeps them equal)
 
-# SHA-256 of each Node.js download, from nodejs.org's SHASUMS256.txt for v24.22.3, whose signature by a Node.js release key was checked.
+# SHA-256 of each Node.js download, from nodejs.org's SHASUMS256.txt for v24.24.0, whose signature by a Node.js release key was checked.
 node_sha256() {
   case "$1" in
-    linux-x64) echo 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb ;;
-    darwin-arm64) echo 1d64136c8a43d648d1b3bad10797a4c995b1ca032d2bde8799de43b37f058fe5 ;;
-    darwin-x64) echo 4daeec962855c1a6e66cda398a25037319dc1bbd4a0939188b3547afbbfb6490 ;;
+    linux-x64) echo e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 ;;
+    darwin-arm64) echo b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960 ;;
+    darwin-x64) echo 9f749d88dc6e897408052afabe47634f9543b3f79a1e019324cbc8adba4c4862 ;;
     *) return 1 ;;
   esac
 }
