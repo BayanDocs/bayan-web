@@ -30,7 +30,7 @@ set -euo pipefail
 
 NODE_VERSION=24.24.0 # LTS security release, published 2026-12-09 (high-severity fixes in HTTP/2, TLS and crypto); must equal .nvmrc
 PLAYWRIGHT_VERSION=1.66.1 # must equal @playwright/test in package.json; the browser builds below belong to this version
-APT_SNAPSHOT=20261116T000000Z # Ubuntu archive as of 2026-11-16 00:00 UTC: the snapshot of deps/ubuntu-packages.lock (a test keeps them equal)
+APT_SNAPSHOT=20261223T000000Z # Ubuntu archive as of 2026-12-23 00:00 UTC: the snapshot of deps/ubuntu-packages.lock (a test keeps them equal)
 
 # SHA-256 of each Node.js download, from nodejs.org's SHASUMS256.txt for v24.24.0, whose signature by a Node.js release key was checked.
 node_sha256() {

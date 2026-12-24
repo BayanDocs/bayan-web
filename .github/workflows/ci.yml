@@ -143,7 +143,7 @@ jobs:
           # processes that outlive their parents stay as zombies only until the container is removed, which changes no result.
           - runner: ubuntu-24.04
             container:
-              image: docker.io/library/buildpack-deps:noble-scm@sha256:0f0bbda28bd5dfb36cf03fec38f05de01899ac76c68bfa68bd39dd40a49f9861 # created 2026-11-12T00:17:04Z
+              image: docker.io/library/buildpack-deps:noble-scm@sha256:d7b746095ec84f1113d5015af81d200d0cd383fa70b65417fb088f3e70f68377 # created 2026-12-16T03:25:44Z
     runs-on: ${{ matrix.runner }}
     # The Ubuntu entry's container (above). The expression is empty for macOS, whose jobs run on the runner itself, as before.
     container: ${{ matrix.container || '' }}
