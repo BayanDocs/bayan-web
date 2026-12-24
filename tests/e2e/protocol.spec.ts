@@ -21,9 +21,11 @@ const quietMs = 1_000;
  * content)"), while it still runs the script and applies the stylesheet from its cache. Build 2388 (Playwright 1.65.1), Chromium 161 and
  * Firefox 162.0.1 print nothing. A minimal page outside the app (a module script and a stylesheet with integrity hashes, served with an
  * ETag and no-cache, then location.reload()) gives the same messages in WebKit 2413 only, also with a strong ETag or with Cache-Control
- * immutable, and none without the integrity attributes (DEP-2026-12, bayan-web). Exactly these messages, for exactly the page's own two
- * files as the page names them, are let through in WebKit after the reload, and nothing else; remove this once Playwright ships a WebKit
- * without the regression.
+ * immutable, and none without the integrity attributes (DEP-2026-12, bayan-web). The messages also name the length that the 304 answer
+ * announced ("Expected content length"), which WebKit reports differently on each system for the same answers of the same preview
+ * server: 0 on Linux and -1, an unknown length, on macOS (CI on macOS 15, DEP-2026-12). Exactly these messages, for exactly the page's
+ * own two files as the page names them and with the length of the system the test runs on, are let through in WebKit after the reload,
+ * and nothing else; remove this once Playwright ships a WebKit without the regression.
  */
 function webkitRevalidationMessages(files: {
   script: string;
@@ -31,8 +33,10 @@ function webkitRevalidationMessages(files: {
   sheet: string;
   sheetHash: string;
 }): string[] {
+  // Playwright's browsers run on the machine of the test runner, which is Linux or macOS (the supported development platforms).
+  const expectedLength = process.platform === "darwin" ? -1 : 0;
   const failed = (kind: string, url: string, hash: string) =>
-    `Cannot load ${kind} ${url}. Failed integrity metadata check. Content length: (no content), Expected content length: 0, Expected metadata: ${hash}`;
+    `Cannot load ${kind} ${url}. Failed integrity metadata check. Content length: (no content), Expected content length: ${expectedLength}, Expected metadata: ${hash}`;
   return [failed("script", files.script, files.scriptHash), failed("stylesheet", files.sheet, files.sheetHash)].flatMap(
     (message) => [`console error: ${message}`, `console error: Failed to load resource: ${message}`],
   );
