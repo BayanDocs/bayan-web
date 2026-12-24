@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 import type { A11yNode, EngineEvent } from "../../src/engine/protocol.ts";
 import { collectProblems } from "./collect-problems.ts";
 import { keepWorker, waitForDocument } from "./document.ts";
@@ -23,9 +23,13 @@ const quietMs = 1_000;
  * ETag and no-cache, then location.reload()) gives the same messages in WebKit 2413 only, also with a strong ETag or with Cache-Control
  * immutable, and none without the integrity attributes (DEP-2026-12, bayan-web). The messages also name the length that the 304 answer
  * announced ("Expected content length"), which WebKit reports differently on each system for the same answers of the same preview
- * server: 0 on Linux and -1, an unknown length, on macOS (CI on macOS 15, DEP-2026-12). Exactly these messages, for exactly the page's
- * own two files as the page names them and with the length of the system the test runs on, are let through in WebKit after the reload,
- * and nothing else; remove this once Playwright ships a WebKit without the regression.
+ * server: 0 on Linux and -1, an unknown length, on macOS (CI on macOS 15, DEP-2026-12). WebKit 2413 prints each message once per page
+ * load (measured on Linux, macOS 15 and macOS 26). Exactly these messages, each at most once, for exactly the page's own two files as
+ * the page names them and with the length of the system the test runs on, are let through after the reload, and only in WebKit build
+ * 2413 (webkitRegressionRevision); every other problem fails the test. With any other build nothing is let through, so a Playwright
+ * update that brings another WebKit build ends the allowance by itself: if that build still has the regression, this test fails and the
+ * dependency session that takes the update has to look at it again; if not, it removes this function, webkitRegressionRevision and
+ * webkitRevision.
  */
 function webkitRevalidationMessages(files: {
   script: string;
@@ -40,6 +44,20 @@ function webkitRevalidationMessages(files: {
   return [failed("script", files.script, files.scriptHash), failed("stylesheet", files.sheet, files.sheetHash)].flatMap(
     (message) => [`console error: ${message}`, `console error: Failed to load resource: ${message}`],
   );
+}
+
+/**
+ * The WebKit build that webkitRevalidationMessages was written for: revision 2413, which Playwright 1.66.1 installs on Linux and on
+ * macOS 15 and later (on macOS 14 it installs 2251). A revision is Playwright's own record of a build, in the browsers.json of
+ * playwright-core, and names the folder that Playwright keeps the build in and launches it from (webkit-2413). The version that WebKit
+ * reports, browser.version(), cannot tell the builds apart: Playwright records 27.2 both for build 2413 and for build 2388 of Playwright
+ * 1.65.1.
+ */
+const webkitRegressionRevision = "2413";
+
+/** The revision of the WebKit build that Playwright launches, from the folder that Playwright's registry keeps the build in. */
+function webkitRevision(browser: Browser): string | undefined {
+  return /[\\/]webkit-(\d+)[\\/]/.exec(browser.browserType().executablePath())?.[1];
 }
 
 /** Waits until the engine's worker is gone: the app terminated it. */
@@ -84,6 +102,7 @@ test("hello offers protocol version 1, names the system the browser runs on, and
 
 test("after unsupported_protocol_version the app shows the update prompt, announced, with a button that reloads the page", async ({
   page,
+  browser,
   browserName,
 }) => {
   const problems = await collectProblems(page);
@@ -139,16 +158,28 @@ test("after unsupported_protocol_version the app shows the update prompt, announ
   if (!script || !scriptHash || !sheet || !sheetHash) {
     throw new Error("the page has no module script or no stylesheet with an integrity hash");
   }
-  const allowed = browserName === "webkit" ? webkitRevalidationMessages({ script, scriptHash, sheet, sheetHash }) : [];
+  // Only the WebKit build that the allowance was written for gets it.
+  const allowed =
+    browserName === "webkit" && webkitRevision(browser) === webkitRegressionRevision
+      ? webkitRevalidationMessages({ script, scriptHash, sheet, sheetHash })
+      : [];
+  // The problems since the test began, which were none before the reload: those of the one page load after it.
   const afterReload = await problems();
-  if (afterReload.some((problem) => allowed.includes(problem))) {
+  // Each allowed message is let through at most once; a second one, like any other problem, fails the test.
+  const unused = [...allowed];
+  const unexpected = afterReload.filter((problem) => {
+    const at = unused.indexOf(problem);
+    if (at === -1) return true;
+    unused.splice(at, 1);
+    return false;
+  });
+  if (unused.length < allowed.length) {
     test.info().annotations.push({
       type: "known WebKit regression",
-      description:
-        "WebKit 2413 reported its failed integrity check of the 304 revalidations of the page's script and stylesheet",
+      description: `WebKit 2413 reported its failed integrity check of the 304 revalidations of the page's script and stylesheet (${allowed.length - unused.length} of the ${allowed.length} messages let through)`,
     });
   }
-  expect(afterReload.filter((problem) => !allowed.includes(problem))).toEqual([]);
+  expect(unexpected).toEqual([]);
 });
 
 test("after any other refusal of hello the app stops with the stop message, without a new hello or the update prompt", async ({
