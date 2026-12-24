@@ -43,6 +43,8 @@ describe("pnpm-workspace.yaml, read strictly", () => {
       ["dangerouslyAllowAllBuilds: true", "lets every dependency run install scripts"],
       ["trustPolicyExclude:\n  - react@19.3.0", "exempts packages from trustPolicy"],
       ["onlyBuiltDependencies:\n  - esbuild", "lets the packages it names run install scripts"],
+      ["permissions:\n  esbuild:\n    build: true", "takes precedence over allowBuilds"],
+      ["referenceTime: '2026-12-01T00:00:00Z'", "moves the time from which the 24-hour minimum age counts back"],
       ["auditLevel: critical", "hides advisories below the level"],
       ["configDependencies:\n  pnpm-plugin-x: 1.0.0+sha512-abc", "can bring pnpmfile hooks"],
       ["pnpmfile: other.cjs", "a pnpmfile's hooks"],
@@ -232,6 +234,9 @@ describe("the settings pnpm applies", () => {
       [{ configDependencies: { "pnpm-plugin-x": "1.0.0+sha512-abc" } }, "can bring pnpmfile hooks"],
       [{ pnpmfile: "other.cjs" }, "a pnpmfile's hooks"],
       [{ onlyBuiltDependencies: ["esbuild"] }, "lets the packages it names run install scripts"],
+      // pnpm 12.30.1 reports both, however they reach it (tested on 2026-12-24 with pnpm-workspace.yaml and PNPM_CONFIG_REFERENCE_TIME).
+      [{ permissions: { esbuild: { build: true } } }, "takes precedence over allowBuilds"],
+      [{ referenceTime: "2026-12-01T00:00:00Z" }, "moves the time from which the 24-hour minimum age counts back"],
       [{ verifyStoreIntegrity: false }, "which the checks do not know"],
       [{ overrides: { lodash: "^4.17.21" } }, "each must be an exact registry version"],
     ] as const) {

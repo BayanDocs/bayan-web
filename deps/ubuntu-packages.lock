@@ -4,10 +4,10 @@
 #   sh scripts/ubuntu-packages.sh lock --from <this file> --cutoff <session start minus 24 h> [--image <image>] [--snapshot <date>] --output <this file>
 # The plan is apt's, in its order: unpack <package> <version> <architecture> <pool path> <size> <SHA-256>, and configure <package> <version>.
 format 1
-image docker.io/library/buildpack-deps:noble-scm@sha256:0f0bbda28bd5dfb36cf03fec38f05de01899ac76c68bfa68bd39dd40a49f9861
-created 2026-11-12T00:17:04.437530348Z
+image docker.io/library/buildpack-deps:noble-scm@sha256:d7b746095ec84f1113d5015af81d200d0cd383fa70b65417fb088f3e70f68377
+created 2026-12-16T03:25:44.878086252Z
 architecture amd64
-snapshot 20261116T000000Z
+snapshot 20261223T000000Z
 request fonts-freefont-ttf
 request fonts-ipafont-gothic
 request fonts-liberation
@@ -89,47 +89,62 @@ request xfonts-cyrillic
 request xfonts-scalable
 request xvfb
 request xz-utils
-unpack libc6 2.39-0ubuntu8.12 amd64 pool/main/g/glibc/libc6_2.39-0ubuntu8.12_amd64.deb 3264258 d821b41fc59cb4978ecd53bc83e5c964ac15d305c8d2ac4c8a35aebe55010fb9
-configure libc6 2.39-0ubuntu8.12
-unpack libc-bin 2.39-0ubuntu8.12 amd64 pool/main/g/glibc/libc-bin_2.39-0ubuntu8.12_amd64.deb 681714 22f0393621e72ed1b53d228ee332180269182b5445761c7d7b74f5cba75a1dd6
-configure libc-bin 2.39-0ubuntu8.12
+unpack dpkg 1.22.6ubuntu6.7 amd64 pool/main/d/dpkg/dpkg_1.22.6ubuntu6.7_amd64.deb 1281700 50bac6c36952bc5cef45d6c1feb6d103569d823560e2668dab3d7594eb684c7b
+configure dpkg 1.22.6ubuntu6.7
+unpack login 1:4.13+dfsg1-4ubuntu3.4 amd64 pool/main/s/shadow/login_4.13+dfsg1-4ubuntu3.4_amd64.deb 202592 6b746d6b5a1181d3b966edcaa7c7fa7cdeda5049153ba6f41cfeedae973616b0
+configure login 1:4.13+dfsg1-4ubuntu3.4
+unpack libperl5.38t64 5.38.2-3.2ubuntu0.9 amd64 pool/main/p/perl/libperl5.38t64_5.38.2-3.2ubuntu0.9_amd64.deb 4868890 623cf9f96b1d1fe97462933f8cf5b09cf3a96f2f96615408fb96f047c4c497c3
+unpack perl 5.38.2-3.2ubuntu0.9 amd64 pool/main/p/perl/perl_5.38.2-3.2ubuntu0.9_amd64.deb 231450 fac87010cabe4c2967fccc6498d49296407fde7a18ac5399696ee34f9f3d6fa4
+unpack perl-base 5.38.2-3.2ubuntu0.9 amd64 pool/main/p/perl/perl-base_5.38.2-3.2ubuntu0.9_amd64.deb 1829902 ce5c683479917ff4b70b0b2f772820a80cbe4ac6860a84091d05a4cf5921eba7
+configure perl-base 5.38.2-3.2ubuntu0.9
+unpack perl-modules-5.38 5.38.2-3.2ubuntu0.9 all pool/main/p/perl/perl-modules-5.38_5.38.2-3.2ubuntu0.9_all.deb 3110870 7792f163446341a1769213b28bcc5208957fe9cba6989f7e701efe995f419a1e
+unpack python3.12 3.12.3-1ubuntu0.19 amd64 pool/main/p/python3.12/python3.12_3.12.3-1ubuntu0.19_amd64.deb 650714 c24a9c2ad1185acaaec0850920d8c99c15180bda1d61c7f70144c3533060e5a4
+unpack libpython3.12-stdlib 3.12.3-1ubuntu0.19 amd64 pool/main/p/python3.12/libpython3.12-stdlib_3.12.3-1ubuntu0.19_amd64.deb 2072858 0c5aba8692e8c0367f0a9fa3ac47715771f078e6c82e4da1e8813fa4968958f4
+unpack python3.12-minimal 3.12.3-1ubuntu0.19 amd64 pool/main/p/python3.12/python3.12-minimal_3.12.3-1ubuntu0.19_amd64.deb 2333698 88a2a37ce8d1d0bbf3a55728ece8c93b79542b9cbcac267a5431d766075498cd
+unpack libpython3.12-minimal 3.12.3-1ubuntu0.19 amd64 pool/main/p/python3.12/libpython3.12-minimal_3.12.3-1ubuntu0.19_amd64.deb 845298 f2dbc60ff8cbc3a6b956c0b2f5c43cc5138294e3859ad435dd926bb2064b0a2f
 unpack libapparmor1 4.0.1really4.0.1-0ubuntu0.24.04.9 amd64 pool/main/a/apparmor/libapparmor1_4.0.1really4.0.1-0ubuntu0.24.04.9_amd64.deb 51476 75b570d7517e24c3693c4503b4691ac1fd82934d93faa91460309f22104c5617
 unpack libargon2-1 0~20190702+dfsg-4build1 amd64 pool/main/a/argon2/libargon2-1_0~20190702+dfsg-4build1_amd64.deb 20824 e2c50cb5c50ca598585397f4d4ce43e6f0b5e3ddc212c23b30bdb34ca4a61f66
 unpack libdevmapper1.02.1 2:1.02.185-3ubuntu3.2 amd64 pool/main/l/lvm2/libdevmapper1.02.1_1.02.185-3ubuntu3.2_amd64.deb 139194 0d43a02b9030a50edbc49c9580f88f01eef2b043baad1c6200672c39643c0efe
 unpack libjson-c5 0.17-1build1 amd64 pool/main/j/json-c/libjson-c5_0.17-1build1_amd64.deb 35340 3ac608d78e9e981e14ba7ceb141a46e3dd3ae8d6dbb3a7ecafd2698fe9930584
 unpack libcryptsetup12 2:2.7.0-1ubuntu4.2 amd64 pool/main/c/cryptsetup/libcryptsetup12_2.7.0-1ubuntu4.2_amd64.deb 266122 f6f6a7f35104da711997b52c92ab91ce1f47dd039d276d5beb797d713447c9f2
-unpack libfdisk1 2.39.3-9ubuntu6.6 amd64 pool/main/u/util-linux/libfdisk1_2.39.3-9ubuntu6.6_amd64.deb 146344 7f67b127d239f51218c1eb63c3b0c219bbf26f450349bed9ad5d9f10a6b80c1b
+unpack libfdisk1 2.39.3-9ubuntu6.7 amd64 pool/main/u/util-linux/libfdisk1_2.39.3-9ubuntu6.7_amd64.deb 146354 714f0511f9eb0205da91f368fff37466369f2ee4cdded5707befac3466a2a3c6
 unpack libkmod2 31+20240202-2ubuntu7.2 amd64 pool/main/k/kmod/libkmod2_31+20240202-2ubuntu7.2_amd64.deb 51830 a9cbdc424bc0a5c8af3d6445488a48de76df5ff4d76b7dab8aaf88f712358bbc
-unpack libsystemd-shared 255.4-1ubuntu8.18 amd64 pool/main/s/systemd/libsystemd-shared_255.4-1ubuntu8.18_amd64.deb 2077180 20210e06618cfc824b19ebc0e2163d72cd57509d947fa71aad8d53d78b808caa
-unpack systemd-dev 255.4-1ubuntu8.18 all pool/main/s/systemd/systemd-dev_255.4-1ubuntu8.18_all.deb 107102 08a19c4b503e54945510fac8db363782095b7cd68f017ffc60e758f24d4c82d3
-unpack systemd 255.4-1ubuntu8.18 amd64 pool/main/s/systemd/systemd_255.4-1ubuntu8.18_amd64.deb 3474856 ba37e7dc1e33690d94a1063543d27f9b17c013a20791c3315b2423fbf9e7ae7b
+unpack libsystemd-shared 255.4-1ubuntu8.19 amd64 pool/main/s/systemd/libsystemd-shared_255.4-1ubuntu8.19_amd64.deb 2078218 f1da40ee32321000740cabe5cb4fe339350b8e83f2e98d0568695011fd4ec3eb
+unpack systemd-dev 255.4-1ubuntu8.19 all pool/main/s/systemd/systemd-dev_255.4-1ubuntu8.19_all.deb 107504 f476e942684b1dc5a17ddfc5f375047bcdfe50f9ef57a43dcd74a18c93906622
+unpack systemd 255.4-1ubuntu8.19 amd64 pool/main/s/systemd/systemd_255.4-1ubuntu8.19_amd64.deb 3475692 40d77b8e62d3d2524ca1c4a9dbcfcd946c11ee730d859207d290b988952bcce7
 configure libapparmor1 4.0.1really4.0.1-0ubuntu0.24.04.9
 configure libargon2-1 0~20190702+dfsg-4build1
 configure libdevmapper1.02.1 2:1.02.185-3ubuntu3.2
 configure libjson-c5 0.17-1build1
 configure libcryptsetup12 2:2.7.0-1ubuntu4.2
-configure libfdisk1 2.39.3-9ubuntu6.6
+configure libfdisk1 2.39.3-9ubuntu6.7
 configure libkmod2 31+20240202-2ubuntu7.2
-configure libsystemd-shared 255.4-1ubuntu8.18
-configure systemd-dev 255.4-1ubuntu8.18
-configure systemd 255.4-1ubuntu8.18
-unpack systemd-sysv 255.4-1ubuntu8.18 amd64 pool/main/s/systemd/systemd-sysv_255.4-1ubuntu8.18_amd64.deb 11892 6e16b759af4f32dfca76f20ce69f70a8bddf9078ad7ffb1f3469b95d93ac379c
+configure libsystemd-shared 255.4-1ubuntu8.19
+configure systemd-dev 255.4-1ubuntu8.19
+configure systemd 255.4-1ubuntu8.19
+unpack systemd-sysv 255.4-1ubuntu8.19 amd64 pool/main/s/systemd/systemd-sysv_255.4-1ubuntu8.19_amd64.deb 11880 c6da1bf58ab2999ffd3d244204c85bdbc0f996e5a2fa4c2b03147d6641c5aac4
 unpack fonts-ipafont-gothic 00303-21ubuntu1 all pool/universe/f/fonts-ipafont/fonts-ipafont-gothic_00303-21ubuntu1_all.deb 3513360 71e63f0f88cca672fbb24ed27873d799d8c37233f001aa0bbcdc2f303b1b98a2
-unpack libdbus-1-3 1.14.10-4ubuntu4.1 amd64 pool/main/d/dbus/libdbus-1-3_1.14.10-4ubuntu4.1_amd64.deb 209734 5d630480f04b4b442300ce847a3fa705ea4d14d80ba6de91f99b51a4e4953b08
-unpack dbus-bin 1.14.10-4ubuntu4.1 amd64 pool/main/d/dbus/dbus-bin_1.14.10-4ubuntu4.1_amd64.deb 39310 0d2c7e425967039594ea099f6128231769e1ed2cc2f6fd7d895fea135c9e1964
-unpack dbus-session-bus-common 1.14.10-4ubuntu4.1 all pool/main/d/dbus/dbus-session-bus-common_1.14.10-4ubuntu4.1_all.deb 80550 aa88bf2f2107e7d948d0e01001b447fc6cae81b285a6e7daf33dcb62737de62f
-unpack dbus-daemon 1.14.10-4ubuntu4.1 amd64 pool/main/d/dbus/dbus-daemon_1.14.10-4ubuntu4.1_amd64.deb 118148 785ad36aafc8912300e44a1cea438e28ea36fb94c631f5849408aea85d2ab2bf
-unpack dbus-system-bus-common 1.14.10-4ubuntu4.1 all pool/main/d/dbus/dbus-system-bus-common_1.14.10-4ubuntu4.1_all.deb 81648 4db2e3e18c6abee1a1d1e2f91289e229dd862e6e1ef00463c5533c612c4f1809
-unpack dbus 1.14.10-4ubuntu4.1 amd64 pool/main/d/dbus/dbus_1.14.10-4ubuntu4.1_amd64.deb 24300 0d59be1393d5b01552edbf16c7b9357c473bf625aa47365ce2e8eef6da1dd2e1
-unpack libpam-systemd 255.4-1ubuntu8.18 amd64 pool/main/s/systemd/libpam-systemd_255.4-1ubuntu8.18_amd64.deb 235370 fb189407aefa51b5ac3ffde8d8e391826312067633bf8f5bb7a93e0c6f63ef6a
-unpack dbus-user-session 1.14.10-4ubuntu4.1 amd64 pool/main/d/dbus/dbus-user-session_1.14.10-4ubuntu4.1_amd64.deb 9968 e585b1694b854c3b75bfb39cc4022cafe7b14e44fd435433b613b8fb9919cb41
+unpack passwd 1:4.13+dfsg1-4ubuntu3.4 amd64 pool/main/s/shadow/passwd_4.13+dfsg1-4ubuntu3.4_amd64.deb 844800 58a25490f051a4e0d40407d908d619c60c0dfecf23fa6bc1fb8af3c93227a892
+configure passwd 1:4.13+dfsg1-4ubuntu3.4
+unpack libdbus-1-3 1.14.10-4ubuntu4.2 amd64 pool/main/d/dbus/libdbus-1-3_1.14.10-4ubuntu4.2_amd64.deb 210662 5542bd2ade4f6442c1d35f5d8e24ca15874dc656e7b5c48b181d4c736d32e898
+unpack dbus-bin 1.14.10-4ubuntu4.2 amd64 pool/main/d/dbus/dbus-bin_1.14.10-4ubuntu4.2_amd64.deb 39302 fcbebb290c2c4fce6526f063f962a955d7ac7719d1fa7be64bf8a9e49479cf73
+unpack dbus-session-bus-common 1.14.10-4ubuntu4.2 all pool/main/d/dbus/dbus-session-bus-common_1.14.10-4ubuntu4.2_all.deb 81198 1fbd715084efc91786122ad8f54f89c20c9176aa5d884a4825b83e238bdbe25e
+unpack dbus-daemon 1.14.10-4ubuntu4.2 amd64 pool/main/d/dbus/dbus-daemon_1.14.10-4ubuntu4.2_amd64.deb 118342 586884fbc41a5aaadbb90ceb32ce9acce926d32c4eec25e0481bf83009a97d88
+unpack dbus-system-bus-common 1.14.10-4ubuntu4.2 all pool/main/d/dbus/dbus-system-bus-common_1.14.10-4ubuntu4.2_all.deb 82412 e4b4ff997176ef6658bfcdf96ce3de7cb8bb1d1565332ec7f3a75397a2a06849
+unpack dbus 1.14.10-4ubuntu4.2 amd64 pool/main/d/dbus/dbus_1.14.10-4ubuntu4.2_amd64.deb 24314 9355743823371bcc2ab90e5f456bd6fb95f9fb82667ee9eb74ba1d9fab838a2d
+unpack libpam-systemd 255.4-1ubuntu8.19 amd64 pool/main/s/systemd/libpam-systemd_255.4-1ubuntu8.19_amd64.deb 235460 13502b9312806056236adc9dee09be60f2d4cb47582a8f48d9389ad0848f551e
+unpack dbus-user-session 1.14.10-4ubuntu4.2 amd64 pool/main/d/dbus/dbus-user-session_1.14.10-4ubuntu4.2_amd64.deb 9968 9e40ea6535445b2f70e66c59a03a49f5dbf98cd56f0d42d04750ca877ad5774e
 unpack iso-codes 4.16.0-1 all pool/main/i/iso-codes/iso-codes_4.16.0-1_all.deb 3491500 cafca0a3a1f07b44fbba53ab7a1f1d9755e6b80cc041173afe2b52e53bed97a7
 unpack libcap2-bin 1:2.66-5ubuntu2.4 amd64 pool/main/libc/libcap2/libcap2-bin_2.66-5ubuntu2.4_amd64.deb 34134 a8c875e1711a7a101e995814e6500c826cb658551660ef967ec15fbda79a3997
-unpack libelf1t64 0.190-1.1ubuntu0.1 amd64 pool/main/e/elfutils/libelf1t64_0.190-1.1ubuntu0.1_amd64.deb 57810 b4aee123a37472d213647594b4f7d4a0d13615b0ca2a6fd33926b768d6b232c2
+unpack libelf1t64 0.190-1.1ubuntu0.2 amd64 pool/main/e/elfutils/libelf1t64_0.190-1.1ubuntu0.2_amd64.deb 58042 5c801e4dcaa377b8d122f55551d9a1b846c75f126608ab053636c1472b44a008
 unpack libfribidi0 1.0.13-3build1 amd64 pool/main/f/fribidi/libfribidi0_1.0.13-3build1_amd64.deb 26150 6cd50259d39ce0dfafee2632c6268538e6a02590e77161a133e9683af346dd1d
 unpack libglib2.0-0t64 2.80.0-6ubuntu3.10 amd64 pool/main/g/glib2.0/libglib2.0-0t64_2.80.0-6ubuntu3.10_amd64.deb 1547558 ff1b650f655b36dfe202fdbae6bb02b363c7257b6dd23e4f95ab61f716190df3
-unpack libicu74 74.2-1ubuntu3.1 amd64 pool/main/i/icu/libicu74_74.2-1ubuntu3.1_amd64.deb 10860078 c9a70989678660eed9a1e904c74fa043da8bec8e2036856fc16e31ced79b04f8
-unpack libslang2 2.3.3-3build2 amd64 pool/main/s/slang2/libslang2_2.3.3-3build2_amd64.deb 505982 352deab8d4dcb023ecffc766088d9c5420c36a3bef9ef5b1c9b173d1c3c88bd7
+unpack libgssapi-krb5-2 1.20.1-6ubuntu2.13 amd64 pool/main/k/krb5/libgssapi-krb5-2_1.20.1-6ubuntu2.13_amd64.deb 142822 5bb38941ee96cc3436a763375dfe68110fe82e22c7224c90c022a1e91d3bd70b
+unpack libkrb5-3 1.20.1-6ubuntu2.13 amd64 pool/main/k/krb5/libkrb5-3_1.20.1-6ubuntu2.13_amd64.deb 347710 cea3315c6ad2ccc23082884a023cf6163a37ff6181521754238d6af14d18ff38
+unpack libkrb5support0 1.20.1-6ubuntu2.13 amd64 pool/main/k/krb5/libkrb5support0_1.20.1-6ubuntu2.13_amd64.deb 36426 1e5bf53c5190b1074fe447d8fa2a8f2fffb2e0b625d55faf8ea76e2fa99f005a
+unpack libk5crypto3 1.20.1-6ubuntu2.13 amd64 pool/main/k/krb5/libk5crypto3_1.20.1-6ubuntu2.13_amd64.deb 81952 2abb8d4aefdb50dae8a0015ee982622e175532ccb02ea25ac8b966b6aadb0f4e
+unpack libicu74 74.2-1ubuntu3.3 amd64 pool/main/i/icu/libicu74_74.2-1ubuntu3.3_amd64.deb 10860936 8f7ffb2b03dbad52edd6244b80ea17a08c6ac72852a0755c799cfa0ad29548d0
+unpack libslang2 2.3.3-3ubuntu0.1 amd64 pool/main/s/slang2/libslang2_2.3.3-3ubuntu0.1_amd64.deb 506232 d4da4d8eabcd9d5acf5be877a2b743e7af5a7878dd2e9b6156cf26800cce3376
 unpack libtext-iconv-perl 1.7-8build3 amd64 pool/main/libt/libtext-iconv-perl/libtext-iconv-perl_1.7-8build3_amd64.deb 13478 b5f873b2d90987a112107a17d0f91aa3234a16b78a0d48fd7b557a85c5606e08
 unpack libxml2 2.9.14+dfsg-1.3ubuntu3.10 amd64 pool/main/libx/libxml2/libxml2_2.9.14+dfsg-1.3ubuntu3.10_amd64.deb 763592 c5a065f85c1e6f605741e365e40cad71c3ceb0e85e2791400bd35b8896e12ad1
 unpack shared-mime-info 2.4-4 amd64 pool/main/s/shared-mime-info/shared-mime-info_2.4-4_amd64.deb 473572 7a774ea291ab99bfa987866c6b68e825531eeea7c8a732dd47d14cf480453fda
@@ -152,9 +167,10 @@ unpack libx11-6 2:1.8.7-1ubuntu0.1 amd64 pool/main/libx/libx11/libx11-6_1.8.7-1u
 unpack libxext6 2:1.3.4-1build2 amd64 pool/main/libx/libxext/libxext6_1.3.4-1build2_amd64.deb 30406 45783969a9ece9d7b7b733b8c60981584c53c6bc5ee3b42d295d2f80d1285679
 unpack libxkbcommon0 1.6.0-1build1 amd64 pool/main/libx/libxkbcommon/libxkbcommon0_1.6.0-1build1_amd64.deb 121944 2b9caeb423efb540296a1cb20b872cc630c23908407ecb5c1c787a617622d664
 unpack libxmuu1 2:1.1.3-3build2 amd64 pool/main/libx/libxmu/libxmuu1_1.1.3-3build2_amd64.deb 8958 27428f8d7b63c38424177d5b3b8b2b89d519956ccfe969927cd0a20cdec977c0
+unpack wget 1.21.4-1ubuntu4.6 amd64 pool/main/w/wget/wget_1.21.4-1ubuntu4.6_amd64.deb 334910 2789f3ed752ecb402b9318b3e94799d87324678b6877ffb8c6d6f098c1fd1694
 unpack xauth 1:1.1.2-1build1 amd64 pool/main/x/xauth/xauth_1.1.2-1build1_amd64.deb 25594 037e70571f39384e28c4ad0db07b44de11f0911ee6c02445560979b417012650
 unpack xz-utils 5.6.1+really5.4.5-1ubuntu0.4 amd64 pool/main/x/xz-utils/xz-utils_5.6.1+really5.4.5-1ubuntu0.4_amd64.deb 267426 18ef3c30308990626cfbda8b6336ef6ef5a412d1991bdad0cdaa226fd2041ffe
-unpack libgdk-pixbuf2.0-common 2.42.10+dfsg-3ubuntu3.3 all pool/main/g/gdk-pixbuf/libgdk-pixbuf2.0-common_2.42.10+dfsg-3ubuntu3.3_all.deb 8302 57f24caf1fe608d009933591bdbbf70851a4dbee8b75e9c097f68f57a9a72e07
+unpack libgdk-pixbuf2.0-common 2.42.10+dfsg-3ubuntu3.4 all pool/main/g/gdk-pixbuf/libgdk-pixbuf2.0-common_2.42.10+dfsg-3ubuntu3.4_all.deb 8414 d06bf4673ad7cea3484d308cfc9007bfa27cf463bbaf1a2fc897e2dd44bfc1ad
 unpack libjpeg-turbo8 2.1.5-2ubuntu2 amd64 pool/main/libj/libjpeg-turbo/libjpeg-turbo8_2.1.5-2ubuntu2_amd64.deb 149982 f68b5b23bc8a1688fb787d2aed7e2cdf895a73022f6a5025e183162dac4500b2
 unpack libjpeg8 8c-2ubuntu11 amd64 pool/main/libj/libjpeg8-empty/libjpeg8_8c-2ubuntu11_amd64.deb 2148 4d6ed682972bddf62af158a06d68a0dda497e421423b7ca92fb450b3d9ceaac9
 unpack libdeflate0 1.19-1build1.1 amd64 pool/main/libd/libdeflate/libdeflate0_1.19-1build1.1_amd64.deb 43914 8e7dfa9e63a9b5058071b84da48bb2e30dea07de169e80fbc759fe0e68639269
@@ -162,14 +178,16 @@ unpack libjbig0 2.1-6.1ubuntu2 amd64 pool/main/j/jbigkit/libjbig0_2.1-6.1ubuntu2
 unpack liblerc4 4.0.0+ds-4ubuntu2 amd64 pool/main/l/lerc/liblerc4_4.0.0+ds-4ubuntu2_amd64.deb 179378 f1b9dbfa28c56564f6b544f3757f5f3f4d549ce9962f39e897812c23b0a5d0e7
 unpack libsharpyuv0 1.3.2-0.4build3 amd64 pool/main/libw/libwebp/libsharpyuv0_1.3.2-0.4build3_amd64.deb 15786 4e1763494e5b9d34192313aa88e38201fc67b3f13ea96ca268d26401a3002791
 unpack libwebp7 1.3.2-0.4build3 amd64 pool/main/libw/libwebp/libwebp7_1.3.2-0.4build3_amd64.deb 230220 c86f6439f0bbc531f7199794654231f3b29327d6585958511b958795d51c2484
-unpack libtiff6 4.5.1+git230720-4ubuntu2.5 amd64 pool/main/t/tiff/libtiff6_4.5.1+git230720-4ubuntu2.5_amd64.deb 199612 564cdf59dda5e1a826c51b5868ee2785fffa26ee5a7bad95bc5e8c8224c931b8
-unpack libgdk-pixbuf-2.0-0 2.42.10+dfsg-3ubuntu3.3 amd64 pool/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.10+dfsg-3ubuntu3.3_amd64.deb 147442 de84e0d777d9c9e39148d8491338e6b8c62bc2d066867266b1643a7a725a86ba
+unpack libtiff6 4.5.1+git230720-4ubuntu2.7 amd64 pool/main/t/tiff/libtiff6_4.5.1+git230720-4ubuntu2.7_amd64.deb 200838 dfe7b0f947c08295b57fb8115dac4a322ae738b9680fa522eacb216399ef0ade
+unpack libgdk-pixbuf-2.0-0 2.42.10+dfsg-3ubuntu3.4 amd64 pool/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.10+dfsg-3ubuntu3.4_amd64.deb 147570 2c2bb5167f4e2de939eaaf01e6461e832e492ffb8cf4907d4a18cd09a018a569
 unpack gtk-update-icon-cache 3.24.41-4ubuntu1.3 amd64 pool/main/g/gtk+3.0/gtk-update-icon-cache_3.24.41-4ubuntu1.3_amd64.deb 51898 bd59cdd3d08524cfbf291efa5f9bed68916375e89476cc04ac5af515eb10e33c
 unpack hicolor-icon-theme 0.17-2 all pool/main/h/hicolor-icon-theme/hicolor-icon-theme_0.17-2_all.deb 9976 9000eb98868252261978ff49501c0ace3124cb369c395e9f5015ddc556fe2ba6
 unpack humanity-icon-theme 0.6.16 all pool/main/h/humanity-icon-theme/humanity-icon-theme_0.6.16_all.deb 1281812 a9bb76c7eb926bd97e50455a79f266de826a246b2250e1ac4aebcda013dd51c7
 unpack ubuntu-mono 24.04-0ubuntu1 all pool/main/u/ubuntu-themes/ubuntu-mono_24.04-0ubuntu1_all.deb 150904 3a58114f10170b253d2a574db854fa1c4399565888c78f28bbe53ce889894cdb
 unpack adwaita-icon-theme 46.0-1 all pool/main/a/adwaita-icon-theme/adwaita-icon-theme_46.0-1_all.deb 722560 530d1991a87ffda50f35f9a6d23712ed04c10b742c3e434097840fed50b1eb4e
 unpack at-spi2-common 2.52.0-1build1 all pool/main/a/at-spi2-core/at-spi2-common_2.52.0-1build1_all.deb 8674 7e05959b067031468f21ae46c6653a6813f1dccd994ef12a0b5f75de0ed346b6
+unpack curl 8.5.0-2ubuntu10.17 amd64 pool/main/c/curl/curl_8.5.0-2ubuntu10.17_amd64.deb 226490 b981dd27b940902363c8d29a508971b0158e910c80600fed8b4067bad7c52faa
+unpack libcurl4t64 8.5.0-2ubuntu10.17 amd64 pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10.17_amd64.deb 344790 02325919a8fcfda5f0cd5de7516409530adad2ef7e11cf1b7cf78afd33121c2c
 unpack libdconf1 0.40.0-4ubuntu0.1 amd64 pool/main/d/dconf/libdconf1_0.40.0-4ubuntu0.1_amd64.deb 39588 86bf3825fbaec0d5159c5e6bd88f10ade991a086c821aeef15631c510c6d9904
 unpack dconf-service 0.40.0-4ubuntu0.1 amd64 pool/main/d/dconf/dconf-service_0.40.0-4ubuntu0.1_amd64.deb 27576 49bf5473474228d48373da639bbe3e77157b03d4467bfa2deb56168c2c03cd81
 unpack dconf-gsettings-backend 0.40.0-4ubuntu0.1 amd64 pool/main/d/dconf/dconf-gsettings-backend_0.40.0-4ubuntu0.1_amd64.deb 22074 2e6801f955d5960380b6240be3886162343e770b1c17c919674cbcb3d13be732
@@ -185,6 +203,7 @@ unpack fonts-noto-color-emoji 2.047-0ubuntu0.24.04.1 all pool/main/f/fonts-noto-
 unpack fonts-tlwg-loma-otf 1:0.7.3-1 all pool/universe/f/fonts-tlwg/fonts-tlwg-loma-otf_0.7.3-1_all.deb 106786 888038637a15d11993e3a9ddd50f6391a704918b2e38fe75b2f4d74b4fcfda9a
 unpack fonts-unifont 1:15.1.01-1build1 all pool/universe/u/unifont/fonts-unifont_15.1.01-1build1_all.deb 2993066 56c9d46ce8223fa29c28eaeb99cabfc3a3159d3eec58f0bbbea839953f4cf363
 unpack fonts-wqy-zenhei 0.9.45-8 all pool/universe/f/fonts-wqy-zenhei/fonts-wqy-zenhei_0.9.45-8_all.deb 7471624 496969d65dc5664a3291e678d5cbef6815dc308ee5bf37b656c00af2cb490410
+unpack libcurl3t64-gnutls 8.5.0-2ubuntu10.17 amd64 pool/main/c/curl/libcurl3t64-gnutls_8.5.0-2ubuntu10.17_amd64.deb 336652 778570a03489013d989636fd92c8658cffef8e2e5b477b7afdad7576e935c454
 unpack libduktape207 2.7.0+tests-0ubuntu3 amd64 pool/main/d/duktape/libduktape207_2.7.0+tests-0ubuntu3_amd64.deb 143398 6b7df26e298b890ebe6ca7b0d87fcfddb103b728b8fd731469ba5135d0bac183
 unpack libproxy1v5 0.5.4-4build1 amd64 pool/main/libp/libproxy/libproxy1v5_0.5.4-4build1_amd64.deb 26508 4fa847fdf40dfaf198d94b1534bbc616410647dd917bca95bd28aba79d3796ba
 unpack glib-networking-common 2.80.0-1build1 all pool/main/g/glib-networking/glib-networking-common_2.80.0-1build1_all.deb 6702 c9bc3b5c3dc8a75e752efcf246e5ef2d3b9e80cd1301fd37fcb0c36562062931
@@ -209,7 +228,7 @@ unpack libavutil58 7:6.1.1-3ubuntu5 amd64 pool/universe/f/ffmpeg/libavutil58_6.1
 unpack libpixman-1-0 0.42.2-1build1 amd64 pool/main/p/pixman/libpixman-1-0_0.42.2-1build1_amd64.deb 279306 d9c2931c4c424615eeab9dd5ae08bfc608b84e803c1d3ccddf319270db213421
 unpack libxcb-render0 1.15-1ubuntu2 amd64 pool/main/libx/libxcb/libxcb-render0_1.15-1ubuntu2_amd64.deb 16230 7d83a0668b1a693b5ea2e496206e8371fb6beda4c54a2b4b3902005915c272c5
 unpack libxcb-shm0 1.15-1ubuntu2 amd64 pool/main/libx/libxcb/libxcb-shm0_1.15-1ubuntu2_amd64.deb 5756 229d1280d459f1ba44c22939d3f9b61d9d20932d9a646b3fe4ce50be4cdf2325
-unpack libxrender1 1:0.9.10-1.1build1 amd64 pool/main/libx/libxrender/libxrender1_0.9.10-1.1build1_amd64.deb 19016 d70bd831aebe8d4834b5dd2ed98df26dd6bd27f1042c47543bd7f66df1ae22ea
+unpack libxrender1 1:0.9.10-1.1ubuntu0.1 amd64 pool/main/libx/libxrender/libxrender1_0.9.10-1.1ubuntu0.1_amd64.deb 19146 6dfbda7f30bc5c77515622aed7b24e44e38a3c6a317d981894ab1eaafe55bd39
 unpack libcairo2 1.18.0-3build1 amd64 pool/main/c/cairo/libcairo2_1.18.0-3build1_amd64.deb 566292 96950b306889ff6e4248bb937b0a3b56e72dacf643fe732214ce375f0f6bbb36
 unpack libcodec2-1.2 1.2.0-2build1 amd64 pool/universe/c/codec2/libcodec2-1.2_1.2.0-2build1_amd64.deb 8998330 675a16e7260cc6773a325b9688c29f29fb7089f5780bc5360154ed6136d6331b
 unpack libdav1d7 1.4.1-1build1 amd64 pool/universe/d/dav1d/libdav1d7_1.4.1-1build1_amd64.deb 604018 7246303bd3ed4b99a2fb98e6199950ceb2520e7572265aefa0a6e44352adb3f0
@@ -218,24 +237,24 @@ unpack libhwy1t64 1.0.7-8.1build1 amd64 pool/universe/h/highway/libhwy1t64_1.0.7
 unpack liblcms2-2 2.14-2ubuntu0.1 amd64 pool/main/l/lcms2/liblcms2-2_2.14-2ubuntu0.1_amd64.deb 160898 f48368ce55ac35c4723a158c74f2c48f4398570d6f3207874e3a14e1cdada71d
 unpack libjxl0.7 0.7.0-10.2ubuntu6.1 amd64 pool/universe/j/jpeg-xl/libjxl0.7_0.7.0-10.2ubuntu6.1_amd64.deb 1001370 dc4a6436f7ab5e887c157d70a2784494be0db43b55fbb3a00d87d6385057f51d
 unpack libmp3lame0 3.100-6build1 amd64 pool/main/l/lame/libmp3lame0_3.100-6build1_amd64.deb 142342 d739e9a3565f98b8b72a9e203a9a537bd1090af6cafb94c98adf8e27f9d3fb94
-unpack libopenjp2-7 2.5.0-2ubuntu0.5 amd64 pool/main/o/openjpeg2/libopenjp2-7_2.5.0-2ubuntu0.5_amd64.deb 173572 24b92ce9c4b306f5370e768024d35ec565792001678b510f0d40b6395b43524f
+unpack libopenjp2-7 2.5.0-2ubuntu0.6 amd64 pool/main/o/openjpeg2/libopenjp2-7_2.5.0-2ubuntu0.6_amd64.deb 173694 494ae4b87ff5f79d1f52dd93b16c58774a50763e5b3f31cff4fe94f30f814462
 unpack libopus0 1.4-1build1 amd64 pool/main/o/opus/libopus0_1.4-1build1_amd64.deb 208122 6d8da32a832e655c9603543b47a0bc90c6f60bdee0c00fe7499bd50acad566cf
 unpack librav1e0 0.7.1-2 amd64 pool/universe/r/rust-rav1e/librav1e0_0.7.1-2_amd64.deb 1021698 be10d7e2dc028d9d7791997a8710b7a9a3147151613750f0f08963fbe9ac993c
 unpack libcairo-gobject2 1.18.0-3build1 amd64 pool/main/c/cairo/libcairo-gobject2_1.18.0-3build1_amd64.deb 126788 f5483cbe43455fc9e9cba7f0e166bd0a731c02db2902ba562719848f72e8c403
 unpack libgraphite2-3 1.3.14-2ubuntu0.24.04.1 amd64 pool/main/g/graphite2/libgraphite2-3_1.3.14-2ubuntu0.24.04.1_amd64.deb 73352 2413ea0f6670d6610ee7c2f550551d69fa341f4b9c78e20eb397f0d1bbe914cb
-unpack libharfbuzz0b 8.3.0-2build2 amd64 pool/main/h/harfbuzz/libharfbuzz0b_8.3.0-2build2_amd64.deb 468874 d6f7eea2244f98aa0463a056680d4629476bf624767ede301560e24add686b5c
+unpack libharfbuzz0b 8.3.0-2ubuntu0.1 amd64 pool/main/h/harfbuzz/libharfbuzz0b_8.3.0-2ubuntu0.1_amd64.deb 468926 352f50b949965e8f7c3de8e68bd4b2145f593ea5c64bb304bed8b8fdd8d77ad5
 unpack libthai-data 0.1.29-2build1 all pool/main/libt/libthai/libthai-data_0.1.29-2build1_all.deb 158016 6035d4a714290b97816bed7f3bf64921c6358ddb84d1dacdddccdc1cf39bffb7
 unpack libdatrie1 0.2.13-3build1 amd64 pool/main/libd/libdatrie/libdatrie1_0.2.13-3build1_amd64.deb 18992 1ae164e40e413eac4fbd38ce1c6ef9591f7a03278ad9076d71fa29258727f447
 unpack libthai0 0.1.29-2build1 amd64 pool/main/libt/libthai/libthai0_0.1.29-2build1_amd64.deb 18914 5ada7045c5f84a4b774e6449151800aa6470e8d01dc9d6124ef4a44ae6af5508
-unpack libpango-1.0-0 1.52.1+ds-1build1 amd64 pool/main/p/pango1.0/libpango-1.0-0_1.52.1+ds-1build1_amd64.deb 230606 09dfa5c881ab273ec6bc1830adcefdc407fcd619316e68fb26ca3a23d0fc9f54
-unpack libpangoft2-1.0-0 1.52.1+ds-1build1 amd64 pool/main/p/pango1.0/libpangoft2-1.0-0_1.52.1+ds-1build1_amd64.deb 42532 cc6bc9d86ef5f329edacaa4895232d8a9b8f95c5cbc77c3c460a3f64cecc213d
-unpack libpangocairo-1.0-0 1.52.1+ds-1build1 amd64 pool/main/p/pango1.0/libpangocairo-1.0-0_1.52.1+ds-1build1_amd64.deb 28828 98cf5fc9076c2911fe20dfc1e41cd8f686a2bb5d539b1105fab18105b0db1376
+unpack libpango-1.0-0 1.52.1+ds-1ubuntu0.24.04.1 amd64 pool/main/p/pango1.0/libpango-1.0-0_1.52.1+ds-1ubuntu0.24.04.1_amd64.deb 231668 8f42990a2ca78b9e85f192543ad82e712b2885aa02dd470f074fccaf7e40ce0d
+unpack libpangoft2-1.0-0 1.52.1+ds-1ubuntu0.24.04.1 amd64 pool/main/p/pango1.0/libpangoft2-1.0-0_1.52.1+ds-1ubuntu0.24.04.1_amd64.deb 42564 6431b069467e22849068f8df621246b2a6082a5067ade316fb7e194b33e8e9a6
+unpack libpangocairo-1.0-0 1.52.1+ds-1ubuntu0.24.04.1 amd64 pool/main/p/pango1.0/libpangocairo-1.0-0_1.52.1+ds-1ubuntu0.24.04.1_amd64.deb 28848 371754dea09aca832437e07cb34572ca8f8b7f40ca9b846644ed9415775938d7
 unpack librsvg2-2 2.58.0+dfsg-1ubuntu0.1 amd64 pool/main/libr/librsvg/librsvg2-2_2.58.0+dfsg-1ubuntu0.1_amd64.deb 2140940 47aa51a12ecc102b6dc867fe34319fcf6fa590c44bd8a3e22a2c473f3b8dd875
 unpack libshine3 3.1.1-2build1 amd64 pool/universe/s/shine/libshine3_3.1.1-2build1_amd64.deb 23170 88a6e24ebb4be1c085acadb7778076de6980fa7e63b82570e29cc0f8a17a516b
 unpack libsnappy1v5 1.1.10-1build1 amd64 pool/main/s/snappy/libsnappy1v5_1.1.10-1build1_amd64.deb 28634 c44dfa3b8be7c2873efb770890cb282a36a7e59b3b1900cb50d99f92e6be2da5
-unpack libspeex1 1.2.1-2ubuntu2.24.04.1 amd64 pool/main/s/speex/libspeex1_1.2.1-2ubuntu2.24.04.1_amd64.deb 59578 12d57caab1e3fa847cd385a21c1044f7d38209e97b0f87372fe41e346c2c17f7
+unpack libspeex1 1.2.1-2ubuntu2.24.04.2 amd64 pool/main/s/speex/libspeex1_1.2.1-2ubuntu2.24.04.2_amd64.deb 59756 c9d8ed919facdac5f81664945a3437fd20bc4fcea3c45b51831e947405be2277
 unpack libsvtav1enc1d1 1.7.0+dfsg-2build1 amd64 pool/universe/s/svt-av1/libsvtav1enc1d1_1.7.0+dfsg-2build1_amd64.deb 2424900 bac5f768bff928e85cecb39da8e37276a579639ef884692b089ed2de6c1cd2ad
-unpack libgomp1 14.2.0-4ubuntu2~24.04.1 amd64 pool/main/g/gcc-14/libgomp1_14.2.0-4ubuntu2~24.04.1_amd64.deb 148062 e8a95ec58125b4933597f30ff56c2ae10edf90f287262e366d4b6edea3019144
+unpack libgomp1 14.2.0-4ubuntu2~24.04.2 amd64 pool/main/g/gcc-14/libgomp1_14.2.0-4ubuntu2~24.04.2_amd64.deb 147836 cfbb598141bdb90dfb7a76bd15de5c8997d555a77bee979fb3c3081d945c27d4
 unpack libsoxr0 0.1.3-4build3 amd64 pool/universe/libs/libsoxr/libsoxr0_0.1.3-4build3_amd64.deb 80038 2ddb6d21ad8ae0c850d380b551f109fc6b50c9a9b62c64ce37607c115bd3382a
 unpack libswresample4 7:6.1.1-3ubuntu5 amd64 pool/universe/f/ffmpeg/libswresample4_6.1.1-3ubuntu5_amd64.deb 63782 d55afe23e07b02b2def1647181a727dfad996001f72b5172da8a99691c3fa208
 unpack libogg0 1.3.5-3build1 amd64 pool/main/libo/libogg/libogg0_1.3.5-3build1_amd64.deb 22686 fbdb2fedbafb02c3f07f2c2ddeb4018b5e94e13462f93fbececdcefc06fe2ac1
@@ -265,15 +284,15 @@ unpack libcjson1 1.7.17-1 amd64 pool/universe/c/cjson/libcjson1_1.7.17-1_amd64.d
 unpack libmbedcrypto7t64 2.28.8-1 amd64 pool/universe/m/mbedtls/libmbedcrypto7t64_2.28.8-1_amd64.deb 209262 1f0b795a2274f68edddaf2567d738fcee43383c2c4ba802d54ba3b710bbb3228
 unpack librist4 0.2.10+dfsg-2 amd64 pool/universe/libr/librist/librist4_0.2.10+dfsg-2_amd64.deb 74894 c8050889949e75064db8c9c25c7e41d4d2a79be7a60e6537f9d9ab54774495dd
 unpack libsrt1.5-gnutls 1.5.3-1build2 amd64 pool/universe/s/srt/libsrt1.5-gnutls_1.5.3-1build2_amd64.deb 316428 77bf75aaa74be9552d5a3b05349d15dc6e00f3a854a12ad0dfffea0df3bd6523
-unpack libssh-gcrypt-4 0.10.6-2ubuntu0.5 amd64 pool/main/libs/libssh/libssh-gcrypt-4_0.10.6-2ubuntu0.5_amd64.deb 225808 ae5179eb5b44c5e258d5bec75dca8578064c0a0956dd0402762e65c8a7b9e208
+unpack libssh-gcrypt-4 0.10.6-2ubuntu0.6 amd64 pool/main/libs/libssh/libssh-gcrypt-4_0.10.6-2ubuntu0.6_amd64.deb 226508 f998ccd748fa6e5a5c22304f33802c095e81c66bc5a7560b07c9046fe9770168
 unpack libnorm1t64 1.5.9+dfsg-3.1build1 amd64 pool/universe/n/norm/libnorm1t64_1.5.9+dfsg-3.1build1_amd64.deb 153694 0ff2047ae4ccf2d1b5f338922f98a8652344ee1c0f18dc80a419753d06582cc6
 unpack libpgm-5.3-0t64 5.3.128~dfsg-2.1build1 amd64 pool/universe/libp/libpgm/libpgm-5.3-0t64_5.3.128~dfsg-2.1build1_amd64.deb 166620 9382625866a207b3da34f541799d10203a5693e5928c8d08f6d10be1c545d0a5
 unpack libsodium23 1.0.18-1ubuntu0.24.04.1 amd64 pool/main/libs/libsodium/libsodium23_1.0.18-1ubuntu0.24.04.1_amd64.deb 161290 74d6f8fbd65f7f71b6f4f4223bef5fb57c1c14cd4e9ce788ead2b88e8c3ee236
 unpack libzmq5 4.3.5-1build2 amd64 pool/universe/z/zeromq3/libzmq5_4.3.5-1build2_amd64.deb 260300 fff197d2a164e3ec83fef23afd55bad93971b3327d7353db9a305a199d55d402
 unpack libavformat60 7:6.1.1-3ubuntu5 amd64 pool/universe/f/ffmpeg/libavformat60_6.1.1-3ubuntu5_amd64.deb 1153444 3a855488d50b4ebe04425e5f690e00ebd65d70e60f85c9765d5823a2f82b4969
 unpack libbs2b0 3.1.0+dfsg-7build1 amd64 pool/universe/libb/libbs2b/libbs2b0_3.1.0+dfsg-7build1_amd64.deb 10556 67d8af009d520e0b6f63e39d6d04d8c02e681f89858fb301b808a6c356068e2c
-unpack libasound2-data 1.2.11-1ubuntu0.3 all pool/main/a/alsa-lib/libasound2-data_1.2.11-1ubuntu0.3_all.deb 21350 0c26896193480d9dbb055e85e8ddfb9c9f34cf19afee340987cd6311e2886fc1
-unpack libasound2t64 1.2.11-1ubuntu0.3 amd64 pool/main/a/alsa-lib/libasound2t64_1.2.11-1ubuntu0.3_amd64.deb 397772 5d17bfb5683eb99f1be951fe48e1be5bf3c52391913b6b74a8aecf9b4f5e779f
+unpack libasound2-data 1.2.11-1ubuntu0.6 all pool/main/a/alsa-lib/libasound2-data_1.2.11-1ubuntu0.6_all.deb 21812 502ad7fc6fa9d27a91a158ba08257a31dfab9fc26132aeb768dbc42db9c068c8
+unpack libasound2t64 1.2.11-1ubuntu0.6 amd64 pool/main/a/alsa-lib/libasound2t64_1.2.11-1ubuntu0.6_amd64.deb 397330 6a06c3182e0299803bc51b58ba0b00ebdc675913df537a1560b3b47c4054582f
 unpack libflite1 2.2-6build3 amd64 pool/universe/f/flite/libflite1_2.2-6build3_amd64.deb 13601102 367f1d0da5cd38759a0515eafc27aa133b2d7bf99308cac34831df0212e96b75
 unpack libserd-0-0 0.32.2-1 amd64 pool/universe/s/serd/libserd-0-0_0.32.2-1_amd64.deb 43568 5ede35e66656c136b6a803aebeac92b2c061ec4d147820a730dd9c2a1315f57a
 unpack libzix-0-0 0.4.2-2build1 amd64 pool/universe/z/zix/libzix-0-0_0.4.2-2build1_amd64.deb 23570 3bd3271411e9f25d03e16ca430da9551200b28e854ba9b606f819c23a4dc4992
@@ -284,11 +303,11 @@ unpack libmysofa1 1.3.2+dfsg-2ubuntu2 amd64 pool/universe/libm/libmysofa/libmyso
 unpack libvulkan1 1.3.275.0-1build1 amd64 pool/main/v/vulkan-loader/libvulkan1_1.3.275.0-1build1_amd64.deb 142010 ccf4fe8f4461442f27ea2494c7ae650b60bd396fec2688b0c44a27d66a222f74
 unpack libplacebo338 6.338.2-2build1 amd64 pool/universe/libp/libplacebo/libplacebo338_6.338.2-2build1_amd64.deb 2654026 9c173df229673887df3cce7d4a26de15f7477a62cd1391f9a88c346018ecad1f
 unpack libblas3 3.12.0-3build1.1 amd64 pool/main/l/lapack/libblas3_3.12.0-3build1.1_amd64.deb 237978 1b0ef0ad0893ff77bf7d5ab75723771788e16137ea1efde557dbac7b7b83a758
-unpack libgfortran5 14.2.0-4ubuntu2~24.04.1 amd64 pool/main/g/gcc-14/libgfortran5_14.2.0-4ubuntu2~24.04.1_amd64.deb 916316 2b05896c477275ad3473bb63a5ac5a5b8a7e4a6ad6ed7cb23c442ccd1abc28f5
+unpack libgfortran5 14.2.0-4ubuntu2~24.04.2 amd64 pool/main/g/gcc-14/libgfortran5_14.2.0-4ubuntu2~24.04.2_amd64.deb 916304 97476f3e8e20729471d7593b80b7fc5f080fe574325e738373ff9a1e66f10189
 unpack liblapack3 3.12.0-3build1.1 amd64 pool/main/l/lapack/liblapack3_3.12.0-3build1.1_amd64.deb 2646422 05ced5049d4fd393e0ae6dc71211e7c07ed0c85e8099649d679cf4b5a1aed59b
 unpack libasyncns0 0.8-6build4 amd64 pool/main/liba/libasyncns/libasyncns0_0.8-6build4_amd64.deb 11276 f8483917fd216e248143eba1c80dfc9384b94fb4dac402194a98c11505674269
 unpack libflac12t64 1.4.3+ds-2.1ubuntu2 amd64 pool/main/f/flac/libflac12t64_1.4.3+ds-2.1ubuntu2_amd64.deb 197320 f2396692573407b2fbc92cd83148342d4aec717d42d5e24ac64c471204a0b7a9
-unpack libsndfile1 1.2.2-1ubuntu5.24.04.1 amd64 pool/main/libs/libsndfile/libsndfile1_1.2.2-1ubuntu5.24.04.1_amd64.deb 208508 fe2461b27e747fa88ede157ea39c6379e2101c280a730cda9c825f566a3808e5
+unpack libsndfile1 1.2.2-1ubuntu5.24.04.3 amd64 pool/main/libs/libsndfile/libsndfile1_1.2.2-1ubuntu5.24.04.3_amd64.deb 209566 ee0d03d217e5478154c559938160363dbc27218d69570c2b1954bc4c283d4f63
 unpack libpulse0 1:16.1+dfsg1-2ubuntu10.1 amd64 pool/main/p/pulseaudio/libpulse0_16.1+dfsg1-2ubuntu10.1_amd64.deb 292098 b8d52aa6c2f74ae99e749c9f98d6ad2dbf924fd422371ac469725245cdd919fc
 unpack libsphinxbase3t64 0.8+5prealpha+1-17build2 amd64 pool/universe/s/sphinxbase/libsphinxbase3t64_0.8+5prealpha+1-17build2_amd64.deb 125618 80c184d04290cd1a55d6abac7c4b9f15bbf736e43a410857f992eba16b005a4c
 unpack libpocketsphinx3 0.8.0+real5prealpha+1-15ubuntu5 amd64 pool/universe/p/pocketsphinx/libpocketsphinx3_0.8.0+real5prealpha+1-15ubuntu5_amd64.deb 132898 26987384225666ec8d065fa05e484be9cd5967e28ac3bda20d1f818617e2b930
@@ -300,26 +319,26 @@ unpack libswscale7 7:6.1.1-3ubuntu5 amd64 pool/universe/f/ffmpeg/libswscale7_6.1
 unpack libvidstab1.1 1.1.0-2build1 amd64 pool/universe/libv/libvidstab/libvidstab1.1_1.1.0-2build1_amd64.deb 38550 345caabe592ee7733c2142bdfb3fe18a97da4ee7372f57d574b698d58e3fd431
 unpack libzimg2 3.0.5+ds1-1build1 amd64 pool/universe/z/zimg/libzimg2_3.0.5+ds1-1build1_amd64.deb 254226 6c3d3e87277ff906011da1ceac5e44057df3710a53df3eab59675b02eea1ff12
 unpack libavfilter9 7:6.1.1-3ubuntu5 amd64 pool/universe/f/ffmpeg/libavfilter9_6.1.1-3ubuntu5_amd64.deb 4235172 083b800aaf4fd1de817fb8dc12995e6a277c3500159c4a0fa21d36a76b6208ea
-unpack libdw1t64 0.190-1.1ubuntu0.1 amd64 pool/main/e/elfutils/libdw1t64_0.190-1.1ubuntu0.1_amd64.deb 261194 edaa9ce4221d95f4bd72a9805100902e313092a2f31a7a51e7186be97734714d
+unpack libdw1t64 0.190-1.1ubuntu0.2 amd64 pool/main/e/elfutils/libdw1t64_0.190-1.1ubuntu0.2_amd64.deb 261432 c800c13afd056e8338c0cc56f8b74fd48174d75758fb7c1bb97046b4fd9f3cdb
 unpack libunwind8 1.6.2-3build1.1 amd64 pool/main/libu/libunwind/libunwind8_1.6.2-3build1.1_amd64.deb 55254 825cb8724bb6b3389587e30c03ab3381f56a2422cafe3b1945f37e055c65e942
-unpack libgstreamer1.0-0 1.24.2-1ubuntu0.1 amd64 pool/main/g/gstreamer1.0/libgstreamer1.0-0_1.24.2-1ubuntu0.1_amd64.deb 1165196 306a6a5cff08630b79b8a68e5f888da7d8e209a452e9b5e24449cca95d8e71f5
+unpack libgstreamer1.0-0 1.24.2-1ubuntu0.3 amd64 pool/main/g/gstreamer1.0/libgstreamer1.0-0_1.24.2-1ubuntu0.3_amd64.deb 1166238 8332a3e54889a7c78ba1a69bf0d6604f59cafe8afade1fec4289f6767ee2cddc
 unpack liborc-0.4-0t64 1:0.4.38-1ubuntu0.1 amd64 pool/main/o/orc/liborc-0.4-0t64_0.4.38-1ubuntu0.1_amd64.deb 207380 a546ca6e237748693596ba469e84a2e0581bc39113abc62b718931df00a4c682
-unpack libgstreamer-plugins-base1.0-0 1.24.2-1ubuntu0.6 amd64 pool/main/g/gst-plugins-base1.0/libgstreamer-plugins-base1.0-0_1.24.2-1ubuntu0.6_amd64.deb 862190 c3890895dcd32a971de43cb5de54efbb351ce1789c3ca474bf73f65a69ef5a5c
+unpack libgstreamer-plugins-base1.0-0 1.24.2-1ubuntu0.9 amd64 pool/main/g/gst-plugins-base1.0/libgstreamer-plugins-base1.0-0_1.24.2-1ubuntu0.9_amd64.deb 864104 9f64e168317c3bf2e3177736dd7e9ef9d28b08179e3cd4400670e2315a82d521
 unpack gstreamer1.0-libav 1.24.1-1build1 amd64 pool/universe/g/gst-libav1.0/gstreamer1.0-libav_1.24.1-1build1_amd64.deb 103214 06f33e40a9e13173e0b8593f8d507dc665e9e6acc3af7fea359fb8131944553d
 unpack libcdparanoia0 3.10.2+debian-14build3 amd64 pool/main/c/cdparanoia/libcdparanoia0_3.10.2+debian-14build3_amd64.deb 48476 b49131a4784d7a4b4f955071d36ea6caff73229c9821977b3f895e8ea16b820a
 unpack libvisual-0.4-0 0.4.2-2build1 amd64 pool/main/libv/libvisual/libvisual-0.4-0_0.4.2-2build1_amd64.deb 115008 2d64a0df6994e18d4fa21af12acce6f09db69c437ac972c622c7801fe858419f
-unpack gstreamer1.0-plugins-base 1.24.2-1ubuntu0.6 amd64 pool/main/g/gst-plugins-base1.0/gstreamer1.0-plugins-base_1.24.2-1ubuntu0.6_amd64.deb 721042 a5e4ec99798cfafc289509a6accc79db17831dcbd2f6707ee282153cb5da3013
+unpack gstreamer1.0-plugins-base 1.24.2-1ubuntu0.9 amd64 pool/main/g/gst-plugins-base1.0/gstreamer1.0-plugins-base_1.24.2-1ubuntu0.9_amd64.deb 721928 e26dbcd262a2690dc557b818fd8eadd45833e91b5b342a6e854f24f34f69ac44
 unpack libaa1 1.4p5-51.1 amd64 pool/main/a/aalib/libaa1_1.4p5-51.1_amd64.deb 49938 2648b362b9338770ba73382575859c38f49c35b5d23bd08a517b5cccfc226f57
 unpack libraw1394-11 2.1.2-2build3 amd64 pool/main/libr/libraw1394/libraw1394-11_2.1.2-2build3_amd64.deb 26192 0a6c9d979bd0301175340546a832c6dd4e94164eff9c4bcabcae97fb0dcf215b
 unpack libavc1394-0 0.5.4-5build3 amd64 pool/main/liba/libavc1394/libavc1394-0_0.5.4-5build3_amd64.deb 15442 28141f0e1a2011deef364a931b4a0fb9ab053416320ed7fd0b8747f251e6e5d7
-unpack libcaca0 0.99.beta20-4ubuntu0.2 amd64 pool/main/libc/libcaca/libcaca0_0.99.beta20-4ubuntu0.2_amd64.deb 208666 f8ba81982beda87da75bef9a1035a2ff34479d613dfea757440442ae9d58c7af
+unpack libcaca0 0.99.beta20-4ubuntu0.3 amd64 pool/main/libc/libcaca/libcaca0_0.99.beta20-4ubuntu0.3_amd64.deb 208908 732f3a5a41e1e57e484b62166635d62253be77b3c636643d0f8dcce65c24ccf7
 unpack libdv4t64 1.0.0-17.1build1 amd64 pool/main/libd/libdv/libdv4t64_1.0.0-17.1build1_amd64.deb 63192 7799a45a5e8a2139bb940c5db3f0b85e781a08210bf50ef148b28d8d3240a57c
-unpack libgstreamer-plugins-good1.0-0 1.24.2-1ubuntu1.8 amd64 pool/main/g/gst-plugins-good1.0/libgstreamer-plugins-good1.0-0_1.24.2-1ubuntu1.8_amd64.deb 34294 0d1c6e91d7bd051b6959315eb3cbd4da2f65acdc0356518cc9c320826f0b8407
+unpack libgstreamer-plugins-good1.0-0 1.24.2-1ubuntu1.11 amd64 pool/main/g/gst-plugins-good1.0/libgstreamer-plugins-good1.0-0_1.24.2-1ubuntu1.11_amd64.deb 35094 b24815d47e636bc80b2d26c16f30338a5d46f3b972bb0c20897aae7fe8926e20
 unpack libgudev-1.0-0 1:238-5ubuntu1 amd64 pool/main/libg/libgudev/libgudev-1.0-0_238-5ubuntu1_amd64.deb 15906 8bdd42c584a8d18759df2311b126dc679d438e9780038743b792cf5315f248dc
 unpack libiec61883-0 1.2.0-6build1 amd64 pool/main/libi/libiec61883/libiec61883-0_1.2.0-6build1_amd64.deb 24546 a47c6ec10068f1fc37a334949f6174f7ecbf0889bfde9d36baea8d403d76a727
 unpack libshout3 2.4.6-1build2 amd64 pool/main/libs/libshout/libshout3_2.4.6-1build2_amd64.deb 50340 b99146a88b414c828285435e10cb39e6ab10b299182b42c85727e2e8ec0eb156
-unpack libtag1v5-vanilla 1.13.1-1build1 amd64 pool/main/t/taglib/libtag1v5-vanilla_1.13.1-1build1_amd64.deb 325994 36efe5ed6005253c7790f5f572ac7ef52727d4ed8530c9c9a64c5589b5eaf1b2
-unpack libtag1v5 1.13.1-1build1 amd64 pool/main/t/taglib/libtag1v5_1.13.1-1build1_amd64.deb 11684 dfafc78203c6aa87d852acceca7a2a8fe98c5d3fe961e09692e3578a911ba7e5
+unpack libtag1v5-vanilla 1.13.1-1ubuntu0.1 amd64 pool/main/t/taglib/libtag1v5-vanilla_1.13.1-1ubuntu0.1_amd64.deb 326160 866f1217d599c6c0a12700fe0b913073f82677a3feb7be80ac2a6420930454d8
+unpack libtag1v5 1.13.1-1ubuntu0.1 amd64 pool/main/t/taglib/libtag1v5_1.13.1-1ubuntu0.1_amd64.deb 11686 f3696fd01181b7629fdc5fe79a963dc1407c162f142e7897162c0a1b55ab1c0f
 unpack libv4lconvert0t64 1.26.1-4build3 amd64 pool/main/v/v4l-utils/libv4lconvert0t64_1.26.1-4build3_amd64.deb 87636 67811cffddbf1e601f5630d733455a26c1cadb6bc28795e5b673be82b55113b4
 unpack libv4l-0t64 1.26.1-4build3 amd64 pool/main/v/v4l-utils/libv4l-0t64_1.26.1-4build3_amd64.deb 46892 0cafac8bb1fca1ae042cd11d40e06412a8958e1a6faf268df421f4762989a6d9
 unpack libwavpack1 5.6.0-1build1 amd64 pool/main/w/wavpack/libwavpack1_5.6.0-1build1_amd64.deb 84580 20b3bf66bdeac236db7255139d8fd2460bca90ddb9155fa30411fb05b6dfd4ec
@@ -328,18 +347,18 @@ unpack x11-common 1:7.7+23ubuntu3 all pool/main/x/xorg/x11-common_7.7+23ubuntu3_
 unpack libxtst6 2:1.2.3-1.1ubuntu0.1 amd64 pool/main/libx/libxtst/libxtst6_1.2.3-1.1ubuntu0.1_amd64.deb 12556 2340688e034d5dd3f5ec180b1bed32407de16db1679ce85cec3e2d34625f50dd
 unpack libsoup-3.0-common 3.4.4-5ubuntu0.11 all pool/main/libs/libsoup3/libsoup-3.0-common_3.4.4-5ubuntu0.11_all.deb 12970 69a9d7f10bfb61dbb1e8a299b77d9a3a5cff90d71dcad313b764e56efea1278f
 unpack libsoup-3.0-0 3.4.4-5ubuntu0.11 amd64 pool/main/libs/libsoup3/libsoup-3.0-0_3.4.4-5ubuntu0.11_amd64.deb 292296 9064c04e9cf76539b8d9e47a06ef0c7cdbed201e83c9d2f8a390498e07115a84
-unpack gstreamer1.0-plugins-good 1.24.2-1ubuntu1.8 amd64 pool/main/g/gst-plugins-good1.0/gstreamer1.0-plugins-good_1.24.2-1ubuntu1.8_amd64.deb 2236004 dd20dbc6143df81b4d335fb7247e2b82f03bf6ef49d5c61cd111d784ee450fd3
+unpack gstreamer1.0-plugins-good 1.24.2-1ubuntu1.11 amd64 pool/main/g/gst-plugins-good1.0/gstreamer1.0-plugins-good_1.24.2-1ubuntu1.11_amd64.deb 2236194 5e50113948b45763611e618c5cd08f400d5eb4bd663b4d4815d791d6e49cc942
 unpack hunspell-en-us 1:2020.12.07-2 all pool/main/s/scowl/hunspell-en-us_2020.12.07-2_all.deb 280206 d231c94b54792215038a4f719c562deafe8efe0a7710c0c7218974cab513330c
 unpack libabsl20220623t64 20220623.1-3.1ubuntu3.2 amd64 pool/main/a/abseil/libabsl20220623t64_20220623.1-3.1ubuntu3.2_amd64.deb 422920 dec97687bc3bc4edbd1c26bc9182f7584e3ff1c36a9bb7ce80211951e5a5893d
 unpack libaspell15 0.60.8.1-1build1 amd64 pool/main/a/aspell/libaspell15_0.60.8.1-1build1_amd64.deb 322544 3461b6c567898d90d2b66cb2910b24cfd46e8c27d1fbcb81a1af1f44a3c99a8f
 unpack libatk1.0-0t64 2.52.0-1build1 amd64 pool/main/a/at-spi2-core/libatk1.0-0t64_2.52.0-1build1_amd64.deb 55282 42c5d4b00954f17c2c3c4b866844f691eb8b6d57bf08b59203e65f12dc84a4f9
-unpack libxi6 2:1.8.1-1build1 amd64 pool/main/libx/libxi/libxi6_1.8.1-1build1_amd64.deb 32404 0ea7acb5e8a8ce4d6653b30e03a319bfe136db7bfb5ee7cad34c2aa1272ea8d9
+unpack libxi6 2:1.8.1-1ubuntu0.2 amd64 pool/main/libx/libxi/libxi6_1.8.1-1ubuntu0.2_amd64.deb 34044 5820219e0392a945ca61fb9ba9ed404ea513b95f7141fd540decc88269dae54a
 unpack libatspi2.0-0t64 2.52.0-1build1 amd64 pool/main/a/at-spi2-core/libatspi2.0-0t64_2.52.0-1build1_amd64.deb 80548 d686ace4080eca9c2d6ce8de69392a5ac56c846701894c0858922d4ce341a1d7
 unpack libatk-bridge2.0-0t64 2.52.0-1build1 amd64 pool/main/a/at-spi2-core/libatk-bridge2.0-0t64_2.52.0-1build1_amd64.deb 66020 22b7d47e3c0f7953a78d3cfd309d1b20771085de9220fbe610c0989b9e808c9b
-unpack libatomic1 14.2.0-4ubuntu2~24.04.1 amd64 pool/main/g/gcc-14/libatomic1_14.2.0-4ubuntu2~24.04.1_amd64.deb 10466 fe49cbbc7be753528380c724a8eef5f1e31dffa9221f692c5069048d81c7449d
-unpack libavahi-common-data 0.8-13ubuntu6.2 amd64 pool/main/a/avahi/libavahi-common-data_0.8-13ubuntu6.2_amd64.deb 30052 9a03de928ae470c8d127a22dcb8fb8b582922a8f9406fc3ea879f5e98a02eab4
-unpack libavahi-common3 0.8-13ubuntu6.2 amd64 pool/main/a/avahi/libavahi-common3_0.8-13ubuntu6.2_amd64.deb 23444 edd1f7a4a21e70504d0872c429600f2e13fdff7775c0952145f1afeacede1c82
-unpack libavahi-client3 0.8-13ubuntu6.2 amd64 pool/main/a/avahi/libavahi-client3_0.8-13ubuntu6.2_amd64.deb 26810 00609b52ea5a1a9e35fcee4bfba03b6ff743a8015649026cb9109c356762f4d9
+unpack libatomic1 14.2.0-4ubuntu2~24.04.2 amd64 pool/main/g/gcc-14/libatomic1_14.2.0-4ubuntu2~24.04.2_amd64.deb 10466 a03c174318368723a3fe1d0425af58f823e87faf8a34570f098c18314317adf3
+unpack libavahi-common-data 0.8-13ubuntu6.3 amd64 pool/main/a/avahi/libavahi-common-data_0.8-13ubuntu6.3_amd64.deb 30194 1e919996473552f5201310fe5058f0ad8b18d87275ee7adea7f4710d6412351f
+unpack libavahi-common3 0.8-13ubuntu6.3 amd64 pool/main/a/avahi/libavahi-common3_0.8-13ubuntu6.3_amd64.deb 23464 9ad180755ba07adf9f4da0b68890261b6c74524bc0b560521426ed0cdbbab93d
+unpack libavahi-client3 0.8-13ubuntu6.3 amd64 pool/main/a/avahi/libavahi-client3_0.8-13ubuntu6.3_amd64.deb 26812 64229bd0b56b65350e39f2620187ca6ac4918eb2447d778678cd019052c241cc
 unpack libgav1-1 0.18.0-1build3 amd64 pool/universe/libg/libgav1/libgav1-1_0.18.0-1build3_amd64.deb 357148 428f353f449e6b15cdcf5823215416e36adcfba75fe9f0fedc1cd132d68e6b3f
 unpack libyuv0 0.0~git202401110.af6ac82-1 amd64 pool/universe/liby/libyuv/libyuv0_0.0~git202401110.af6ac82-1_amd64.deb 178208 88bd472e50a7e45469e31f8e0ba232b4d8ed30322f5badb285c58cc1ba0d2176
 unpack libavif16 1.0.4-1ubuntu3 amd64 pool/universe/liba/libavif/libavif16_1.0.4-1ubuntu3_amd64.deb 91250 b295a9954a4b756af05ff381d9808f3c0c582a111b7e4c7678cfe13de9ae8818
@@ -347,7 +366,7 @@ unpack libavtp0 0.2.0-1build1 amd64 pool/universe/liba/libavtp/libavtp0_0.2.0-1b
 unpack liblzo2-2 2.10-2build4 amd64 pool/main/l/lzo2/liblzo2-2_2.10-2build4_amd64.deb 54148 e0d13be155013138b8db4cfe68212b866080af661c78302c2eab0d2f9d0d454e
 unpack libcairo-script-interpreter2 1.18.0-3build1 amd64 pool/main/c/cairo/libcairo-script-interpreter2_1.18.0-3build1_amd64.deb 60272 e104466e7d816672a711db42746af528d210197231f12e3c712c06ac9a79b214
 unpack libcolord2 1.4.7-1build2 amd64 pool/main/c/colord/libcolord2_1.4.7-1build2_amd64.deb 148960 ef148eb22d566506302a133516594e455e59307aa0dc9874c15a8618268e3355
-unpack libcups2t64 2.4.7-1.2ubuntu7.14 amd64 pool/main/c/cups/libcups2t64_2.4.7-1.2ubuntu7.14_amd64.deb 274470 b815a3d936718614e403035bb4a545e1323305ea624709bff2e9d94c214f9cc4
+unpack libcups2t64 2.4.7-1.2ubuntu7.17 amd64 pool/main/c/cups/libcups2t64_2.4.7-1.2ubuntu7.17_amd64.deb 275296 9614999b81fd28d6f1f5d7d77a40b43a52f3053c455257b46bb79d597fcbc8c1
 unpack libdc1394-25 2.2.6-4build1 amd64 pool/universe/libd/libdc1394/libdc1394-25_2.2.6-4build1_amd64.deb 90084 0f4a0768152636f2f941d3a29d24925be77f869b3d90a13f1694fef792a89810
 unpack libde265-0 1.0.15-1ubuntu0.2 amd64 pool/main/libd/libde265/libde265-0_1.0.15-1ubuntu0.2_amd64.deb 167218 f1e81e7218569d6f8d5b31e52aa94d7a86d64afe7d3297c3ee0afe67ca894b18
 unpack libdecor-0-0 0.2.2-1build2 amd64 pool/main/libd/libdecor-0/libdecor-0-0_0.2.2-1build2_amd64.deb 16508 64bf085d16e504e9ed39b91d2a46748fb8881ad7f3603fbacef6c11c04aa7064
@@ -361,21 +380,22 @@ unpack libllvm20 1:20.1.2-0ubuntu1~24.04.3 amd64 pool/main/l/llvm-toolchain-20/l
 unpack libxcb-randr0 1.15-1ubuntu2 amd64 pool/main/libx/libxcb/libxcb-randr0_1.15-1ubuntu2_amd64.deb 17862 b5cb519823a05a617b543dc9b6a9289b7648b20048244abe021caa706309835a
 unpack libxcb-sync1 1.15-1ubuntu2 amd64 pool/main/libx/libxcb/libxcb-sync1_1.15-1ubuntu2_amd64.deb 9312 14286795a258593259923619073e50c15345673befae2733f7b0577b07359aa8
 unpack libxshmfence1 1.3-1build5 amd64 pool/main/libx/libxshmfence/libxshmfence1_1.3-1build5_amd64.deb 4764 bc6de4bfaf9050a8ba83d4bcfb114131b081084a7972c03417f8523d52b5c742
-unpack mesa-libgallium 25.2.8-0ubuntu0.24.04.4 amd64 pool/main/m/mesa/mesa-libgallium_25.2.8-0ubuntu0.24.04.4_amd64.deb 10783312 0c50c3c18c1b3f3ac4243bbf1533c9202f9d7b4f646807e9ef0df4c801414256
-unpack libgbm1 25.2.8-0ubuntu0.24.04.4 amd64 pool/main/m/mesa/libgbm1_25.2.8-0ubuntu0.24.04.4_amd64.deb 34172 4bfe348b456db5b445a80e0a3ffb9e9a01b91499bb86e0e568ca3634b134da7e
-unpack libgl1-mesa-dri 25.2.8-0ubuntu0.24.04.4 amd64 pool/main/m/mesa/libgl1-mesa-dri_25.2.8-0ubuntu0.24.04.4_amd64.deb 37950 2dabbe4292b201ca07b38c0672352f68dbfc55b5850f96f89ef54d3b4b6c8a59
-unpack libglx-mesa0 25.2.8-0ubuntu0.24.04.4 amd64 pool/main/m/mesa/libglx-mesa0_25.2.8-0ubuntu0.24.04.4_amd64.deb 110128 5aa6164059989d476b15caa8ade892b1dec37593934dc4f617ece7ea0d639bc0
+unpack mesa-libgallium 25.2.8-0ubuntu0.24.04.5 amd64 pool/main/m/mesa/mesa-libgallium_25.2.8-0ubuntu0.24.04.5_amd64.deb 10788850 36a2813f4dc26c713a716a776fab407e49e831706960b19fd7007ef907da38eb
+unpack libgbm1 25.2.8-0ubuntu0.24.04.5 amd64 pool/main/m/mesa/libgbm1_25.2.8-0ubuntu0.24.04.5_amd64.deb 34204 e841e7d681bec57ffff70df1a9950e5ff42b0f6def7d1a98d7e8671b180bbbe8
+unpack libgl1-mesa-dri 25.2.8-0ubuntu0.24.04.5 amd64 pool/main/m/mesa/libgl1-mesa-dri_25.2.8-0ubuntu0.24.04.5_amd64.deb 37952 c7ed56ca57d9fd6bcc0f6d88ab98c00e22ffc55063bfcd5af726c8365c148e4c
+unpack libglx-mesa0 25.2.8-0ubuntu0.24.04.5 amd64 pool/main/m/mesa/libglx-mesa0_25.2.8-0ubuntu0.24.04.5_amd64.deb 110258 0bc964889cb24ecef3d241f8ee88540aea96b7dd1c811f6efcefdb04fc197129
 unpack libglx0 1.7.0-1build1 amd64 pool/main/libg/libglvnd/libglx0_1.7.0-1build1_amd64.deb 38558 aa4953182f30abde90cb5b072e83d7286b557b325769b8686196a7bd396d8795
 unpack libgl1 1.7.0-1build1 amd64 pool/main/libg/libglvnd/libgl1_1.7.0-1build1_amd64.deb 101990 e2b2fadeb883f073b566ad1d7874f6702397514d258473e96152a89d4d502a09
 unpack libgles2 1.7.0-1build1 amd64 pool/main/libg/libglvnd/libgles2_1.7.0-1build1_amd64.deb 17122 9dec2d79a2eebb80522f7cce77995f7a8ded22f0e3916f13353d066c62f97fac
 unpack libdirectfb-1.7-7t64 1.7.7-11.1ubuntu2 amd64 pool/universe/d/directfb/libdirectfb-1.7-7t64_1.7.7-11.1ubuntu2_amd64.deb 1035376 0e2dbb6ab4ff322dbf3ff26bb0e8be80df1554a5bd9899d4a2c977deea0d3bfa
 unpack libdvdread8t64 6.1.3-1.1build1 amd64 pool/universe/libd/libdvdread/libdvdread8t64_6.1.3-1.1build1_amd64.deb 54676 0d6af5aed25a51ccdb3d0fcad5a1e85cfe9c5aa86a895e313eab30157b76eb2d
 unpack libdvdnav4 6.1.1-3build1 amd64 pool/universe/libd/libdvdnav/libdvdnav4_6.1.1-3build1_amd64.deb 39542 09fd1de2985ade2592d4f068774b2249211880aa6d4a71a89e0b4764afe47404
-unpack libegl-mesa0 25.2.8-0ubuntu0.24.04.4 amd64 pool/main/m/mesa/libegl-mesa0_25.2.8-0ubuntu0.24.04.4_amd64.deb 117224 2b8363cb29868603c827cb569a19373a45bebb29bdca5cd34de42dce2f3c9419
+unpack libegl-mesa0 25.2.8-0ubuntu0.24.04.5 amd64 pool/main/m/mesa/libegl-mesa0_25.2.8-0ubuntu0.24.04.5_amd64.deb 117190 c04cdb8c4d29667ab9d2c3abac6bb38dc066f5cdb874d867f85f5e238d546f82
 unpack libhunspell-1.7-0 1.7.2+really1.7.2-10build3 amd64 pool/main/h/hunspell/libhunspell-1.7-0_1.7.2+really1.7.2-10build3_amd64.deb 294152 77849069ed487a16c1dcf71122cc9578f6610542e52a85fc259aa0932a13da22
 unpack libenchant-2-2 2.3.3-2build2 amd64 pool/main/e/enchant-2/libenchant-2-2_2.3.3-2build2_amd64.deb 51354 4faecb5cee57ff00649b3ea4d83c072d9da2670797b7d2854708ff60cef17426
 unpack libepoxy0 1.5.10-1build1 amd64 pool/main/libe/libepoxy/libepoxy0_1.5.10-1build1_amd64.deb 220408 e2e754da4e7fb89021476b093cb5ebe9b1859a688fa37739809e529627d39f1f
-unpack libevent-2.1-7t64 2.1.12-stable-9ubuntu2.2 amd64 pool/main/libe/libevent/libevent-2.1-7t64_2.1.12-stable-9ubuntu2.2_amd64.deb 145930 083ced6efb23476cb4de4e441b741af02db5653e67fa7fcd6cf7e5f7b78f6101
+unpack liberror-perl 0.17029-2ubuntu0.1 all pool/main/libe/liberror-perl/liberror-perl_0.17029-2ubuntu0.1_all.deb 24060 2d1992723006e585c6fb96497954055fd24a37953fe0cfdb599d13397afed0e5
+unpack libevent-2.1-7t64 2.1.12-stable-9ubuntu2.3 amd64 pool/main/libe/libevent/libevent-2.1-7t64_2.1.12-stable-9ubuntu2.3_amd64.deb 144902 8f358cc7ed3386eafe4a6be830d4b1552e35951466791c41e182d14850d9ff77
 unpack libfaad2 2.11.1-1build1 amd64 pool/universe/f/faad2/libfaad2_2.11.1-1build1_amd64.deb 207090 725f4c093d6337989ec4be533f6fae240c9fdffa30a06a44a4642e361f9fa32a
 unpack libinstpatch-1.0-2 1.1.6-1build2 amd64 pool/universe/libi/libinstpatch/libinstpatch-1.0-2_1.1.6-1build2_amd64.deb 250992 d48c40a9c428e40d5bbe8762802390322b06a062c735292767e73d1c6ea9007e
 unpack libjack-jackd2-0 1.9.21~dfsg-3ubuntu3 amd64 pool/main/j/jackd2/libjack-jackd2-0_1.9.21~dfsg-3ubuntu3_amd64.deb 288676 4fc5f4d0fbf2602df59bbed3ea504742bdcc7f899d7b32f6b2fd446ceb1fdf7d
@@ -395,7 +415,7 @@ unpack libfreeaptx0 0.1.1-2build1 amd64 pool/main/libf/libfreeaptx/libfreeaptx0_
 unpack libgraphene-1.0-0 1.10.8-3build2 amd64 pool/main/g/graphene/libgraphene-1.0-0_1.10.8-3build2_amd64.deb 46224 5276c4173bff30bd2a368cce30639227089512aad85fc4af87c284456bafe8ff
 unpack libgssdp-1.6-0 1.6.3-1build3 amd64 pool/main/g/gssdp/libgssdp-1.6-0_1.6.3-1build3_amd64.deb 40374 49aa7c3eb2e75f55da069f5f18d3babc0376e4bf8f3bcbbf22a76d60d9f40f9e
 unpack libegl1 1.7.0-1build1 amd64 pool/main/libg/libglvnd/libegl1_1.7.0-1build1_amd64.deb 28670 e549f7776216f7bd3b1c216729fb40a97a562e2eb7c563cde632b4931f9a4e57
-unpack libgstreamer-gl1.0-0 1.24.2-1ubuntu0.6 amd64 pool/main/g/gst-plugins-base1.0/libgstreamer-gl1.0-0_1.24.2-1ubuntu0.6_amd64.deb 213936 9256fc4bf76f27a80e8773f86b6c2c1365a1bb8928df9630f2e568c46742c4fe
+unpack libgstreamer-gl1.0-0 1.24.2-1ubuntu0.9 amd64 pool/main/g/gst-plugins-base1.0/libgstreamer-gl1.0-0_1.24.2-1ubuntu0.9_amd64.deb 213952 eb20f47ca01e220e3e4171f34fc082e444ecc558e347281d0141a6ca17925caa
 unpack libxcomposite1 1:0.4.5-1build3 amd64 pool/main/libx/libxcomposite/libxcomposite1_0.4.5-1build3_amd64.deb 6320 a12d5d9ae70b798cbbf284080eae32b87367561fc9c24492f641b8860ac0f308
 unpack libxinerama1 2:1.1.4-3build1 amd64 pool/main/libx/libxinerama/libxinerama1_1.1.4-3build1_amd64.deb 6396 c8c93a3efdbb06e314f41bf48af4ca3652e4a3826bab5b9e00887660e619f239
 unpack libgtk-3-common 3.24.41-4ubuntu1.3 all pool/main/g/gtk+3.0/libgtk-3-common_3.24.41-4ubuntu1.3_all.deb 1425952 193be16ae51e14f6a209de012e61916761be866c6babaa48d7faa9e641567950
@@ -404,7 +424,7 @@ unpack libgtk-4-common 4.14.5+ds-0ubuntu0.10 all pool/main/g/gtk4/libgtk-4-commo
 unpack libgtk-4-1 4.14.5+ds-0ubuntu0.10 amd64 pool/main/g/gtk4/libgtk-4-1_4.14.5+ds-0ubuntu0.10_amd64.deb 3295234 2361861e33d34a26f3d6c4906935fd9e6241eb44ff30564cb493b5671111a24f
 unpack libgupnp-1.6-0 1.6.6-1build3 amd64 pool/main/g/gupnp/libgupnp-1.6-0_1.6.6-1build3_amd64.deb 92722 491670df1732d15ced827446e26bcea76326d3c9cfc4856b5806e9911dc4264f
 unpack libgupnp-igd-1.6-0 1.6.0-3build3 amd64 pool/universe/g/gupnp-igd/libgupnp-igd-1.6-0_1.6.0-3build3_amd64.deb 16540 e71897a39779ffc327b704ca7baef4fe079cfc6a5e1bd56819ac2ad05f8f9b86
-unpack libharfbuzz-icu0 8.3.0-2build2 amd64 pool/main/h/harfbuzz/libharfbuzz-icu0_8.3.0-2build2_amd64.deb 13310 9098670758e60b190d7edf367ad57e954bfc1b2a616def3f4e281062e036a843
+unpack libharfbuzz-icu0 8.3.0-2ubuntu0.1 amd64 pool/main/h/harfbuzz/libharfbuzz-icu0_8.3.0-2ubuntu0.1_amd64.deb 13312 135ee692919d4411b548da8287b53967c4c28cff527c2f22db9976c6182159c4
 unpack libhyphen0 2.8.8-7build3 amd64 pool/main/h/hyphen/libhyphen0_2.8.8-7build3_amd64.deb 26516 b508d3a5da168ddb2ae6e79ea0521ba64cd121285db0ece438d0bd56ba628556
 unpack libice6 2:1.0.10-1build3 amd64 pool/main/libi/libice/libice6_1.0.10-1build3_amd64.deb 41398 ad1edb5303574fee154e487947177e5bd15363aa71b92f78f5a2a7145fdb81c5
 unpack libimath-3-1-29t64 3.1.9-3.1ubuntu2 amd64 pool/universe/i/imath/libimath-3-1-29t64_3.1.9-3.1ubuntu2_amd64.deb 72248 7b62292db74bab20ccea4db0039b5c7e720aec36aeed4a405d8da4c2c60b29c8
@@ -469,23 +489,34 @@ unpack libsbc1 2.0-1build1 amd64 pool/main/s/sbc/libsbc1_2.0-1build1_amd64.deb 3
 unpack libvo-aacenc0 0.1.3-2build1 amd64 pool/universe/v/vo-aacenc/libvo-aacenc0_0.1.3-2build1_amd64.deb 67798 6a0229bbf86fea043ef0d7e11c0cfe076797f976cd059862fa9b1ad13986c4ee
 unpack libvo-amrwbenc0 0.1.3-2build1 amd64 pool/universe/v/vo-amrwbenc/libvo-amrwbenc0_0.1.3-2build1_amd64.deb 76724 30d260bbb56b9340319216529e72ed02a68752de62d5926ad07132ed2459af05
 unpack gstreamer1.0-plugins-bad 1.24.2-1ubuntu4 amd64 pool/universe/g/gst-plugins-bad1.0/gstreamer1.0-plugins-bad_1.24.2-1ubuntu4_amd64.deb 3081180 56f47c2a6b390722416c962564da6ab5fc7315dcbaa653fe4457a8db6ed34ca6
-configure systemd-sysv 255.4-1ubuntu8.18
+configure libperl5.38t64 5.38.2-3.2ubuntu0.9
+configure perl 5.38.2-3.2ubuntu0.9
+configure perl-modules-5.38 5.38.2-3.2ubuntu0.9
+configure python3.12 3.12.3-1ubuntu0.19
+configure libpython3.12-stdlib 3.12.3-1ubuntu0.19
+configure python3.12-minimal 3.12.3-1ubuntu0.19
+configure libpython3.12-minimal 3.12.3-1ubuntu0.19
+configure systemd-sysv 255.4-1ubuntu8.19
 configure fonts-ipafont-gothic 00303-21ubuntu1
-configure libdbus-1-3 1.14.10-4ubuntu4.1
-configure dbus-bin 1.14.10-4ubuntu4.1
-configure dbus-session-bus-common 1.14.10-4ubuntu4.1
-configure dbus-daemon 1.14.10-4ubuntu4.1
-configure dbus-system-bus-common 1.14.10-4ubuntu4.1
-configure dbus 1.14.10-4ubuntu4.1
-configure libpam-systemd 255.4-1ubuntu8.18
-configure dbus-user-session 1.14.10-4ubuntu4.1
+configure libdbus-1-3 1.14.10-4ubuntu4.2
+configure dbus-bin 1.14.10-4ubuntu4.2
+configure dbus-session-bus-common 1.14.10-4ubuntu4.2
+configure dbus-daemon 1.14.10-4ubuntu4.2
+configure dbus-system-bus-common 1.14.10-4ubuntu4.2
+configure dbus 1.14.10-4ubuntu4.2
+configure libpam-systemd 255.4-1ubuntu8.19
+configure dbus-user-session 1.14.10-4ubuntu4.2
 configure iso-codes 4.16.0-1
 configure libcap2-bin 1:2.66-5ubuntu2.4
-configure libelf1t64 0.190-1.1ubuntu0.1
+configure libelf1t64 0.190-1.1ubuntu0.2
 configure libfribidi0 1.0.13-3build1
 configure libglib2.0-0t64 2.80.0-6ubuntu3.10
-configure libicu74 74.2-1ubuntu3.1
-configure libslang2 2.3.3-3build2
+configure libgssapi-krb5-2 1.20.1-6ubuntu2.13
+configure libkrb5-3 1.20.1-6ubuntu2.13
+configure libkrb5support0 1.20.1-6ubuntu2.13
+configure libk5crypto3 1.20.1-6ubuntu2.13
+configure libicu74 74.2-1ubuntu3.3
+configure libslang2 2.3.3-3ubuntu0.1
 configure libtext-iconv-perl 1.7-8build3
 configure libxml2 2.9.14+dfsg-1.3ubuntu3.10
 configure shared-mime-info 2.4-4
@@ -508,9 +539,10 @@ configure libx11-6 2:1.8.7-1ubuntu0.1
 configure libxext6 2:1.3.4-1build2
 configure libxkbcommon0 1.6.0-1build1
 configure libxmuu1 2:1.1.3-3build2
+configure wget 1.21.4-1ubuntu4.6
 configure xauth 1:1.1.2-1build1
 configure xz-utils 5.6.1+really5.4.5-1ubuntu0.4
-configure libgdk-pixbuf2.0-common 2.42.10+dfsg-3ubuntu3.3
+configure libgdk-pixbuf2.0-common 2.42.10+dfsg-3ubuntu3.4
 configure libjpeg-turbo8 2.1.5-2ubuntu2
 configure libjpeg8 8c-2ubuntu11
 configure libdeflate0 1.19-1build1.1
@@ -518,14 +550,16 @@ configure libjbig0 2.1-6.1ubuntu2
 configure liblerc4 4.0.0+ds-4ubuntu2
 configure libsharpyuv0 1.3.2-0.4build3
 configure libwebp7 1.3.2-0.4build3
-configure libtiff6 4.5.1+git230720-4ubuntu2.5
-configure libgdk-pixbuf-2.0-0 2.42.10+dfsg-3ubuntu3.3
+configure libtiff6 4.5.1+git230720-4ubuntu2.7
+configure libgdk-pixbuf-2.0-0 2.42.10+dfsg-3ubuntu3.4
 configure gtk-update-icon-cache 3.24.41-4ubuntu1.3
 configure hicolor-icon-theme 0.17-2
 configure humanity-icon-theme 0.6.16
 configure ubuntu-mono 24.04-0ubuntu1
 configure adwaita-icon-theme 46.0-1
 configure at-spi2-common 2.52.0-1build1
+configure curl 8.5.0-2ubuntu10.17
+configure libcurl4t64 8.5.0-2ubuntu10.17
 configure libdconf1 0.40.0-4ubuntu0.1
 configure dconf-service 0.40.0-4ubuntu0.1
 configure dconf-gsettings-backend 0.40.0-4ubuntu0.1
@@ -541,6 +575,7 @@ configure fonts-noto-color-emoji 2.047-0ubuntu0.24.04.1
 configure fonts-tlwg-loma-otf 1:0.7.3-1
 configure fonts-unifont 1:15.1.01-1build1
 configure fonts-wqy-zenhei 0.9.45-8
+configure libcurl3t64-gnutls 8.5.0-2ubuntu10.17
 configure libduktape207 2.7.0+tests-0ubuntu3
 configure libproxy1v5 0.5.4-4build1
 configure glib-networking-common 2.80.0-1build1
@@ -565,7 +600,7 @@ configure libavutil58 7:6.1.1-3ubuntu5
 configure libpixman-1-0 0.42.2-1build1
 configure libxcb-render0 1.15-1ubuntu2
 configure libxcb-shm0 1.15-1ubuntu2
-configure libxrender1 1:0.9.10-1.1build1
+configure libxrender1 1:0.9.10-1.1ubuntu0.1
 configure libcairo2 1.18.0-3build1
 configure libcodec2-1.2 1.2.0-2build1
 configure libdav1d7 1.4.1-1build1
@@ -574,24 +609,24 @@ configure libhwy1t64 1.0.7-8.1build1
 configure liblcms2-2 2.14-2ubuntu0.1
 configure libjxl0.7 0.7.0-10.2ubuntu6.1
 configure libmp3lame0 3.100-6build1
-configure libopenjp2-7 2.5.0-2ubuntu0.5
+configure libopenjp2-7 2.5.0-2ubuntu0.6
 configure libopus0 1.4-1build1
 configure librav1e0 0.7.1-2
 configure libcairo-gobject2 1.18.0-3build1
 configure libgraphite2-3 1.3.14-2ubuntu0.24.04.1
-configure libharfbuzz0b 8.3.0-2build2
+configure libharfbuzz0b 8.3.0-2ubuntu0.1
 configure libthai-data 0.1.29-2build1
 configure libdatrie1 0.2.13-3build1
 configure libthai0 0.1.29-2build1
-configure libpango-1.0-0 1.52.1+ds-1build1
-configure libpangoft2-1.0-0 1.52.1+ds-1build1
-configure libpangocairo-1.0-0 1.52.1+ds-1build1
+configure libpango-1.0-0 1.52.1+ds-1ubuntu0.24.04.1
+configure libpangoft2-1.0-0 1.52.1+ds-1ubuntu0.24.04.1
+configure libpangocairo-1.0-0 1.52.1+ds-1ubuntu0.24.04.1
 configure librsvg2-2 2.58.0+dfsg-1ubuntu0.1
 configure libshine3 3.1.1-2build1
 configure libsnappy1v5 1.1.10-1build1
-configure libspeex1 1.2.1-2ubuntu2.24.04.1
+configure libspeex1 1.2.1-2ubuntu2.24.04.2
 configure libsvtav1enc1d1 1.7.0+dfsg-2build1
-configure libgomp1 14.2.0-4ubuntu2~24.04.1
+configure libgomp1 14.2.0-4ubuntu2~24.04.2
 configure libsoxr0 0.1.3-4build3
 configure libswresample4 7:6.1.1-3ubuntu5
 configure libogg0 1.3.5-3build1
@@ -621,15 +656,15 @@ configure libcjson1 1.7.17-1
 configure libmbedcrypto7t64 2.28.8-1
 configure librist4 0.2.10+dfsg-2
 configure libsrt1.5-gnutls 1.5.3-1build2
-configure libssh-gcrypt-4 0.10.6-2ubuntu0.5
+configure libssh-gcrypt-4 0.10.6-2ubuntu0.6
 configure libnorm1t64 1.5.9+dfsg-3.1build1
 configure libpgm-5.3-0t64 5.3.128~dfsg-2.1build1
 configure libsodium23 1.0.18-1ubuntu0.24.04.1
 configure libzmq5 4.3.5-1build2
 configure libavformat60 7:6.1.1-3ubuntu5
 configure libbs2b0 3.1.0+dfsg-7build1
-configure libasound2-data 1.2.11-1ubuntu0.3
-configure libasound2t64 1.2.11-1ubuntu0.3
+configure libasound2-data 1.2.11-1ubuntu0.6
+configure libasound2t64 1.2.11-1ubuntu0.6
 configure libflite1 2.2-6build3
 configure libserd-0-0 0.32.2-1
 configure libzix-0-0 0.4.2-2build1
@@ -640,11 +675,11 @@ configure libmysofa1 1.3.2+dfsg-2ubuntu2
 configure libvulkan1 1.3.275.0-1build1
 configure libplacebo338 6.338.2-2build1
 configure libblas3 3.12.0-3build1.1
-configure libgfortran5 14.2.0-4ubuntu2~24.04.1
+configure libgfortran5 14.2.0-4ubuntu2~24.04.2
 configure liblapack3 3.12.0-3build1.1
 configure libasyncns0 0.8-6build4
 configure libflac12t64 1.4.3+ds-2.1ubuntu2
-configure libsndfile1 1.2.2-1ubuntu5.24.04.1
+configure libsndfile1 1.2.2-1ubuntu5.24.04.3
 configure libpulse0 1:16.1+dfsg1-2ubuntu10.1
 configure libsphinxbase3t64 0.8+5prealpha+1-17build2
 configure libpocketsphinx3 0.8.0+real5prealpha+1-15ubuntu5
@@ -656,26 +691,26 @@ configure libswscale7 7:6.1.1-3ubuntu5
 configure libvidstab1.1 1.1.0-2build1
 configure libzimg2 3.0.5+ds1-1build1
 configure libavfilter9 7:6.1.1-3ubuntu5
-configure libdw1t64 0.190-1.1ubuntu0.1
+configure libdw1t64 0.190-1.1ubuntu0.2
 configure libunwind8 1.6.2-3build1.1
-configure libgstreamer1.0-0 1.24.2-1ubuntu0.1
+configure libgstreamer1.0-0 1.24.2-1ubuntu0.3
 configure liborc-0.4-0t64 1:0.4.38-1ubuntu0.1
-configure libgstreamer-plugins-base1.0-0 1.24.2-1ubuntu0.6
+configure libgstreamer-plugins-base1.0-0 1.24.2-1ubuntu0.9
 configure gstreamer1.0-libav 1.24.1-1build1
 configure libcdparanoia0 3.10.2+debian-14build3
 configure libvisual-0.4-0 0.4.2-2build1
-configure gstreamer1.0-plugins-base 1.24.2-1ubuntu0.6
+configure gstreamer1.0-plugins-base 1.24.2-1ubuntu0.9
 configure libaa1 1.4p5-51.1
 configure libraw1394-11 2.1.2-2build3
 configure libavc1394-0 0.5.4-5build3
-configure libcaca0 0.99.beta20-4ubuntu0.2
+configure libcaca0 0.99.beta20-4ubuntu0.3
 configure libdv4t64 1.0.0-17.1build1
-configure libgstreamer-plugins-good1.0-0 1.24.2-1ubuntu1.8
+configure libgstreamer-plugins-good1.0-0 1.24.2-1ubuntu1.11
 configure libgudev-1.0-0 1:238-5ubuntu1
 configure libiec61883-0 1.2.0-6build1
 configure libshout3 2.4.6-1build2
-configure libtag1v5-vanilla 1.13.1-1build1
-configure libtag1v5 1.13.1-1build1
+configure libtag1v5-vanilla 1.13.1-1ubuntu0.1
+configure libtag1v5 1.13.1-1ubuntu0.1
 configure libv4lconvert0t64 1.26.1-4build3
 configure libv4l-0t64 1.26.1-4build3
 configure libwavpack1 5.6.0-1build1
@@ -684,18 +719,18 @@ configure x11-common 1:7.7+23ubuntu3
 configure libxtst6 2:1.2.3-1.1ubuntu0.1
 configure libsoup-3.0-common 3.4.4-5ubuntu0.11
 configure libsoup-3.0-0 3.4.4-5ubuntu0.11
-configure gstreamer1.0-plugins-good 1.24.2-1ubuntu1.8
+configure gstreamer1.0-plugins-good 1.24.2-1ubuntu1.11
 configure hunspell-en-us 1:2020.12.07-2
 configure libabsl20220623t64 20220623.1-3.1ubuntu3.2
 configure libaspell15 0.60.8.1-1build1
 configure libatk1.0-0t64 2.52.0-1build1
-configure libxi6 2:1.8.1-1build1
+configure libxi6 2:1.8.1-1ubuntu0.2
 configure libatspi2.0-0t64 2.52.0-1build1
 configure libatk-bridge2.0-0t64 2.52.0-1build1
-configure libatomic1 14.2.0-4ubuntu2~24.04.1
-configure libavahi-common-data 0.8-13ubuntu6.2
-configure libavahi-common3 0.8-13ubuntu6.2
-configure libavahi-client3 0.8-13ubuntu6.2
+configure libatomic1 14.2.0-4ubuntu2~24.04.2
+configure libavahi-common-data 0.8-13ubuntu6.3
+configure libavahi-common3 0.8-13ubuntu6.3
+configure libavahi-client3 0.8-13ubuntu6.3
 configure libgav1-1 0.18.0-1build3
 configure libyuv0 0.0~git202401110.af6ac82-1
 configure libavif16 1.0.4-1ubuntu3
@@ -703,7 +738,7 @@ configure libavtp0 0.2.0-1build1
 configure liblzo2-2 2.10-2build4
 configure libcairo-script-interpreter2 1.18.0-3build1
 configure libcolord2 1.4.7-1build2
-configure libcups2t64 2.4.7-1.2ubuntu7.14
+configure libcups2t64 2.4.7-1.2ubuntu7.17
 configure libdc1394-25 2.2.6-4build1
 configure libde265-0 1.0.15-1ubuntu0.2
 configure libdecor-0-0 0.2.2-1build2
@@ -717,21 +752,22 @@ configure libllvm20 1:20.1.2-0ubuntu1~24.04.3
 configure libxcb-randr0 1.15-1ubuntu2
 configure libxcb-sync1 1.15-1ubuntu2
 configure libxshmfence1 1.3-1build5
-configure mesa-libgallium 25.2.8-0ubuntu0.24.04.4
-configure libgbm1 25.2.8-0ubuntu0.24.04.4
-configure libgl1-mesa-dri 25.2.8-0ubuntu0.24.04.4
-configure libglx-mesa0 25.2.8-0ubuntu0.24.04.4
+configure mesa-libgallium 25.2.8-0ubuntu0.24.04.5
+configure libgbm1 25.2.8-0ubuntu0.24.04.5
+configure libgl1-mesa-dri 25.2.8-0ubuntu0.24.04.5
+configure libglx-mesa0 25.2.8-0ubuntu0.24.04.5
 configure libglx0 1.7.0-1build1
 configure libgl1 1.7.0-1build1
 configure libgles2 1.7.0-1build1
 configure libdirectfb-1.7-7t64 1.7.7-11.1ubuntu2
 configure libdvdread8t64 6.1.3-1.1build1
 configure libdvdnav4 6.1.1-3build1
-configure libegl-mesa0 25.2.8-0ubuntu0.24.04.4
+configure libegl-mesa0 25.2.8-0ubuntu0.24.04.5
 configure libhunspell-1.7-0 1.7.2+really1.7.2-10build3
 configure libenchant-2-2 2.3.3-2build2
 configure libepoxy0 1.5.10-1build1
-configure libevent-2.1-7t64 2.1.12-stable-9ubuntu2.2
+configure liberror-perl 0.17029-2ubuntu0.1
+configure libevent-2.1-7t64 2.1.12-stable-9ubuntu2.3
 configure libfaad2 2.11.1-1build1
 configure libinstpatch-1.0-2 1.1.6-1build2
 configure libjack-jackd2-0 1.9.21~dfsg-3ubuntu3
@@ -751,7 +787,7 @@ configure libfreeaptx0 0.1.1-2build1
 configure libgraphene-1.0-0 1.10.8-3build2
 configure libgssdp-1.6-0 1.6.3-1build3
 configure libegl1 1.7.0-1build1
-configure libgstreamer-gl1.0-0 1.24.2-1ubuntu0.6
+configure libgstreamer-gl1.0-0 1.24.2-1ubuntu0.9
 configure libxcomposite1 1:0.4.5-1build3
 configure libxinerama1 2:1.1.4-3build1
 configure libgtk-3-common 3.24.41-4ubuntu1.3
@@ -760,7 +796,7 @@ configure libgtk-4-common 4.14.5+ds-0ubuntu0.10
 configure libgtk-4-1 4.14.5+ds-0ubuntu0.10
 configure libgupnp-1.6-0 1.6.6-1build3
 configure libgupnp-igd-1.6-0 1.6.0-3build3
-configure libharfbuzz-icu0 8.3.0-2build2
+configure libharfbuzz-icu0 8.3.0-2ubuntu0.1
 configure libhyphen0 2.8.8-7build3
 configure libice6 2:1.0.10-1build3
 configure libimath-3-1-29t64 3.1.9-3.1ubuntu2

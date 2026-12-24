@@ -72,7 +72,7 @@ function auditExceptionList(node: Node): string[] {
   for (const [key, entry] of node.entries) {
     if (key === "ignoreCves") {
       problems.push(
-        "ignoreCves is not applied by pnpm 12.22.0; name the advisory's GHSA identifier in ignoreGhsas instead",
+        "ignoreCves is not applied by pnpm 12.30.1; name the advisory's GHSA identifier in ignoreGhsas instead",
       );
     } else if (key !== "ignoreGhsas") {
       problems.push(`may hold only ignoreGhsas, not ${JSON.stringify(key)}`);
@@ -139,6 +139,11 @@ const forbiddenSettings: ReadonlyMap<string, string> = new Map([
   ["dangerouslyAllowAllBuilds", "dangerouslyAllowAllBuilds lets every dependency run install scripts"],
   ["trustPolicyExclude", "trustPolicyExclude exempts packages from trustPolicy: no-downgrade"],
   ["onlyBuiltDependencies", "onlyBuiltDependencies lets the packages it names run install scripts"],
+  [
+    "permissions",
+    "permissions records what each package may do, and its build capability takes precedence over allowBuilds, so it can let a package run install scripts",
+  ],
+  ["referenceTime", "referenceTime moves the time from which the 24-hour minimum age counts back"],
   ["auditLevel", "auditLevel hides advisories below the level it names from the audit"],
   ["configDependencies", "configDependencies are installed before everything else and can bring pnpmfile hooks"],
   ["pnpmfile", "a pnpmfile's hooks can change pnpm's settings and the packages it installs, unseen by these checks"],
@@ -236,7 +241,7 @@ export function checkNpmrc(text: string): string[] {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // What pnpm applies
 
-/** The settings pnpm must apply, exactly; the registries are pnpm 12.22.0's built-in defaults. */
+/** The settings pnpm must apply, exactly; the registries are pnpm 12.30.1's built-in defaults. */
 const requiredEffectiveSettings: ReadonlyMap<string, unknown> = new Map<string, unknown>([
   ["registry", npmRegistry],
   ["minimumReleaseAge", 1440],
@@ -246,7 +251,7 @@ const requiredEffectiveSettings: ReadonlyMap<string, unknown> = new Map<string, 
   ["blockExoticSubdeps", true],
 ]);
 
-/** Built into pnpm 12.22.0 (absent in a pnpm without them): JSR's registry for the @jsr scope, and the prefixes pnpm knows. */
+/** Built into pnpm 12.30.1 (absent in a pnpm without them): JSR's registry for the @jsr scope, and the prefixes pnpm knows. */
 const builtInEffectiveSettings: ReadonlyMap<string, unknown> = new Map<string, unknown>([
   ["@jsr:registry", "https://npm.jsr.io/"],
   [
