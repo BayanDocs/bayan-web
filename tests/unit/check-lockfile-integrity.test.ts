@@ -100,8 +100,8 @@ describe("lockfile integrity check", () => {
     );
     expect(checkLockfileIntegrity(git)).toEqual([expect.stringContaining("which is not a registry version")]);
     const peer = withLockfile(
-      / {8}version: 1\.22\.1\(react-dom@19\.3\.1\(react@19\.3\.1\)\)\(react@19\.3\.1\)\n/,
-      "        version: 1.22.1(react-dom@file:../react-dom)(react@19.3.1)\n",
+      / {8}version: 1\.23\.0\(@types\/react@19\.3\.4\)\(react-dom@19\.3\.1\(react@19\.3\.1\)\)\(react@19\.3\.1\)\n/,
+      "        version: 1.23.0(@types/react@19.3.4)(react-dom@file:../react-dom)(react@19.3.1)\n",
     );
     expect(checkLockfileIntegrity(peer)).toEqual([expect.stringContaining("which is not a registry version")]);
   });
