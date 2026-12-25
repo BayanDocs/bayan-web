@@ -5,7 +5,8 @@
 #      pnpm-lock.yaml records for it. Corepack is not used (Node.js 25 and later no longer ship it, and it checks only pnpm's wrapper).
 #   3. The project's packages, with `pnpm install --frozen-lockfile` (pnpm checks every package against pnpm-lock.yaml).
 #   4. The three browser engines Playwright tests in (Chromium's headless shell, Firefox, WebKit). Playwright says which builds this
-#      machine needs; each archive is checked against the SHA-256 pinned below, and an archive without a pin is refused.
+#      machine needs; each archive is checked against the SHA-256 pinned below, and an archive without a pin is refused before any
+#      download starts.
 #   5. On Ubuntu 24.04, the libraries those browsers need, from the signed Ubuntu archive frozen at a snapshot date. CI's Ubuntu job
 #      runs in a container that has already installed them, as exact files, from deps/ubuntu-packages.lock (scripts/ubuntu-packages.sh),
 #      so there this step finds them all installed and runs no apt.
@@ -88,8 +89,22 @@ APT_PACKAGES='
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOLS_DIR="${BAYANDOCS_TOOLS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bayandocs}"
 PATH_ADDED="" # directories this script put on PATH, for the hint printed at the end
-TMP_ROOT="$(mktemp -d)" # downloads go here; removed however the script ends
-trap 'rm -rf "$TMP_ROOT"' EXIT
+TMP_ROOT="$(mktemp -d)" # downloads go here; removed however the script ends (cleanup)
+
+# Runs however the script ends. It first stops the browser downloads that still run in the background (setup_browsers starts them),
+# because each would otherwise fail on the removed folder after the script had stopped, with a second error about a file that was
+# fine. `wait` collects them; its errors are discarded, because bash 3.2 reports each stopped download there ("Terminated").
+cleanup() {
+  local running
+  running="$(jobs -pr)"
+  if [ -n "$running" ]; then
+    # shellcheck disable=SC2086 # one process ID per word
+    kill $running 2>/dev/null || true
+    wait 2>/dev/null || true
+  fi
+  rm -rf "$TMP_ROOT"
+}
+trap cleanup EXIT
 
 log() { printf '[dev-setup] %s\n' "$*"; }
 die() {
@@ -116,15 +131,26 @@ download() {
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 2 -o "$2" "$1" || die "could not download $1"
 }
 
-# Downloads a URL and checks the file against an expected SHA-256 before anything uses it.
-fetch_verified() {
-  local url="$1" expected="$2" dest="$3" actual
-  download "$url" "$dest"
-  actual="$(sha256_of "$dest")"
+# Starts downloading a URL in the background, with download's options; the caller waits for the job ($!) and checks the file. The job
+# is curl itself, a simple command started with `&`, so that cleanup can stop it.
+download_in_background() {
+  curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 2 -o "$2" "$1" </dev/null &
+}
+
+# Checks a downloaded file against an expected SHA-256 before anything uses it, and removes it if it does not match.
+check_sha256() {
+  local url="$1" expected="$2" file="$3" actual
+  actual="$(sha256_of "$file")"
   if [ "$actual" != "$expected" ]; then
-    rm -f "$dest"
+    rm -f "$file"
     die "checksum mismatch for $url (expected $expected, got $actual); refusing to use it"
   fi
+}
+
+# Downloads a URL and checks the file against an expected SHA-256 before anything uses it.
+fetch_verified() {
+  download "$1" "$3"
+  check_sha256 "$1" "$2" "$3"
 }
 
 # Puts a directory first on PATH for the rest of this script and, in GitHub Actions, for the job's later steps.
@@ -253,9 +279,10 @@ playwright_downloads() {
 }
 
 setup_browsers() {
-  local downloads location url name sha pending="" count=0 pid number
+  local downloads location url name sha needed="" pending="" count=0 pid number
   downloads="$(playwright_downloads)"
   [ -n "$downloads" ] || die "Playwright reported no browser builds to install; its dry-run output may have changed"
+  # First the pin of every build to install, so that one without a pin stops the script before any download starts.
   while IFS='|' read -r location url; do
     [ -n "$location" ] || continue
     name="$(basename "$location")"
@@ -266,18 +293,28 @@ setup_browsers() {
     case "$url" in https://*) ;; *) die "Playwright reported an unexpected download URL for $name: $url" ;; esac
     sha="$(pinned_browser_sha256 "$url")" ||
       die "no pinned SHA-256 for $url, so it is not downloaded. This machine is not a supported platform, or @playwright/test changed without this script's pins. On an unsupported platform, install the browsers yourself with 'pnpm exec playwright install chromium-headless-shell firefox webkit' and run this script again."
-    count=$((count + 1))
-    log "browser $name: downloading"
-    (fetch_verified "$url" "$sha" "$TMP_ROOT/browser-$count.zip") </dev/null &
-    pending="$pending$!|$count|$location
+    needed="$needed$location|$url|$sha
 "
   done <<EOF
 $downloads
 EOF
-  while IFS='|' read -r pid number location; do
+  # Then the downloads, all at once in the background; if the script stops before they end, cleanup stops them.
+  while IFS='|' read -r location url sha; do
+    [ -n "$location" ] || continue
+    count=$((count + 1))
+    log "browser $(basename "$location"): downloading"
+    download_in_background "$url" "$TMP_ROOT/browser-$count.zip"
+    pending="$pending$!|$count|$location|$url|$sha
+"
+  done <<EOF
+$needed
+EOF
+  # Each one is checked against its pin as soon as it has arrived, before it is unpacked.
+  while IFS='|' read -r pid number location url sha; do
     [ -n "$pid" ] || continue
     name="$(basename "$location")"
-    wait "$pid" || die "could not download a verified copy of $name"
+    wait "$pid" || die "could not download $url"
+    check_sha256 "$url" "$sha" "$TMP_ROOT/browser-$number.zip"
     mkdir -p "$(dirname "$location")"
     rm -rf "$location" "$location.partial"
     unzip -q "$TMP_ROOT/browser-$number.zip" -d "$location.partial"
