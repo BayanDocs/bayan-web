@@ -9,4 +9,4 @@
 # so it refuses a shallow clone of bayan-web.
 # `pnpm verify` fails if engine-package/ was built from another commit.
 # Change it like a dependency: in its own pull request, saying what changed in bayan-core between the two commits.
-commit=87abd9abb0a93f9bd03cb9216b6fe2ef4c8f62d5
+commit=1c59fe980f30e7b24233e857c1f778dc93aa6826
