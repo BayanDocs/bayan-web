@@ -24,6 +24,22 @@ import { collectProblems } from "./collect-problems.ts";
 //
 // The limit is bayan-core's MAX_JSON_DEPTH (crates/bayan-engine/src/limits.rs, at the commit in bayan-core.pin). The two configuration
 // cases find it in the engine itself, one level on either side, so if the engine's limit moves either way, one of them fails.
+//
+// The engine's other limits on nesting cannot be reached through the protocol at that commit: bayan-crdt's values (16 levels) and
+// bayan-model's tables (32) are not part of the engine yet, which opens its mock document whatever a document's bytes hold, and the
+// accessibility tree's 64 levels apply only to trees that the engine builds itself, the mock document's three levels deep. A configuration
+// is the one input that the engine recurses into as deeply as it nests (limits.rs).
+//
+// The margin, measured on 2026-12-25 with the release build of the engine that the app serves (bayan-core.pin), on Linux x86-64: how many
+// times the stack that each browser gives a dedicated worker would hold what the engine needs to read a configuration at the limit, the
+// deepest that it recurses. Measured by taking stack away, never by loosening the limit: in a fresh worker, a JavaScript function recursed
+// until only a given part of the stack was left, and then the engine was created from the configuration; the least that still sufficed is
+// what the engine needs (scratch code, not in this repository; bayan-web#35 gives the method). With the engine's code cold, as when the
+// worker host reads the configuration right after loading the module, and in brackets warm, as after a restart: Chromium 161, 12 times
+// (20); Firefox 162, 51 (69); WebKit 27.2, 104 (175) on Linux's default thread stack, and 7.8 (13) on 512 KiB, the stack that macOS gives a
+// thread that asks for no other size, as WebKit's workers do there, so Safari's (imitated on Linux with `ulimit -s 512`). The module's own
+// stack, the first MiB of its linear memory, holds the 22,736 bytes that reading at the limit needs 46 times, in every browser. bayan-core#61
+// measured depth.rs's debug test program in Node.js: about 10 times on V8's default stack and 8 times on the module's own.
 
 /** bayan-core's MAX_JSON_DEPTH: the deepest nesting of arrays and objects that the engine reads JSON into, the top-level value counting as one. */
 const maxJsonDepth = 127;
