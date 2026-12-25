@@ -518,7 +518,15 @@ async function timeUpdates(
   );
 }
 
-test("updates take time in proportion to what they change, not to the tree around it", async ({ page }) => {
+// The timing test below runs alone, under Playwright's built-in "-exclusive-" lock: it starts only when no other test is running, and no
+// other test starts until it ends. Its ratios hold only while a slow machine slows both of their sides alike, and a test beside it that
+// builds hundreds of thousands of elements slows the larger side more. With two workers it ran beside the 199,999-children test above in
+// nearly every CI run, and on the macOS 26 Intel runner that pushed it past its limits twice (101.7 against 80 in Chromium, bayan-web#25;
+// 14.3 against 8 in WebKit, bayan-web#31). With two workers it therefore runs once all the other tests are done, one browser at a time;
+// with one worker, in its turn.
+const alone = { lock: "-exclusive-" };
+
+test("updates take time in proportion to what they change, not to the tree around it", alone, async ({ page }) => {
   // Most of this test's time goes into building, untimed, the trees that each timed round forgets or changes. Five interleaved rounds are
   // what keep each side's fastest round reliable, and a slow runner needs most of the default time limit for them, so this test gets three
   // times its project's limit.
@@ -536,19 +544,22 @@ test("updates take time in proportion to what they change, not to the tree aroun
   // the ratio depend on how busy the machine is.
   const ratio = (larger: number[] = [], smaller: number[] = []) =>
     Math.min(...larger) / Math.max(Math.min(...smaller), 2);
+  // Each check prints its figures on every run, before it checks them, not only when it fails, so that CI's logs keep them.
+  const browser = test.info().project.name;
   // Replacing the ancestor of many nodes forgets them all, and the nodes below them. Twenty times as many nodes take about twenty times as
   // long, and the ratio must stay below 80; forgetting each node by searching the others would put it in the hundreds.
   const [small = [], large = []] = await timeUpdates(page, id, "forget", [1_000, 20_000], 5);
+  const forgetting = `forgetting 1,000 nodes took ${small.join(" / ")} ms, 20,000 took ${large.join(" / ")} ms`;
+  console.log(`[timing] ${browser} ${forgetting}: ratio ${ratio(large, small).toFixed(2)}, limit 80`);
   await expect(mirror.locator(`[data-node-id="${id}"]`)).toHaveText("Replaced in round 5");
   await expect(mirror.locator('[data-node-id="4000000"]')).toHaveCount(0);
-  expect(
-    ratio(large, small),
-    `forgetting 1,000 nodes took ${small.join(" / ")} ms, 20,000 took ${large.join(" / ")} ms`,
-  ).toBeLessThan(80);
+  expect(ratio(large, small), forgetting).toBeLessThan(80);
   // 400 changes of nodes among 20,000 siblings take about as long as 400 among 400: a change finds its node's place among its siblings by
   // binary search, never by looking at all of them, which would make the first side fifty times slower.
   const [few = [], many = []] = await timeUpdates(page, id, "change", [400, 20_000], 3);
-  expect(ratio(many, few), `among 400: ${few.join(" / ")} ms, among 20,000: ${many.join(" / ")} ms`).toBeLessThan(8);
+  const changing = `among 400: ${few.join(" / ")} ms, among 20,000: ${many.join(" / ")} ms`;
+  console.log(`[timing] ${browser} 400 changes ${changing}: ratio ${ratio(many, few).toFixed(2)}, limit 8`);
+  expect(ratio(many, few), changing).toBeLessThan(8);
   // And the changes are there, each in its place among the lines.
   const owner = mirror.locator('[data-node-id="6000000"]');
   await expect(owner.locator("> p").nth(0)).toHaveText("Changed 0 in round 3");
