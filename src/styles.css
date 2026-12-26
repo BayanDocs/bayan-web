@@ -100,6 +100,16 @@ body {
   border-radius: 2px;
 }
 
+/* Text for assistive technology only, such as a link's "(opens in a new tab)": part of its element's name, invisible on screen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .ribbon {
   min-height: 96px;
   padding: 8px 16px;
