@@ -43,14 +43,19 @@ test("the app works when the browser blocks site storage", async ({ page }) => {
 });
 
 /**
- * Opens the app with its document, follows the title bar's link to licence notices named `name`, and returns the tab it opened. The
- * notices open in a new tab, so that following the link never leaves the editor and its unsaved work (bayan-web#2): the app's tab stays
- * as it was, not even reloaded, and the new tab has no handle on it (noopener). The link says that it opens a new tab twice, as WCAG
- * technique G201 asks: its name says so to assistive technology, and a drawn sign after its text shows everyone who sees it. The sign is
- * hidden from assistive technology, so that the name stays exact, and drawn in the link's own colour, so that it has the contrast of the
- * link's text, which axe checks, in both themes.
+ * Opens the app with its document, follows the title bar's link to licence notices named `name` with `follow` (a click, unless a test
+ * says otherwise), and returns the tab it opened. The notices open in a new tab, so that following the link never leaves the editor and
+ * its unsaved work (bayan-web#2): the app's tab stays as it was, not even reloaded, and the new tab has no handle on it (noopener). The
+ * link says that it opens a new tab twice, as WCAG technique G201 asks: its name says so to assistive technology, and a drawn sign after
+ * its text shows everyone who sees it. The sign is hidden from assistive technology, so that the name stays exact, and drawn in the
+ * link's own colour, so that it has the contrast of the link's text, which axe checks, in both themes.
  */
-async function openNotices(page: Page, name: string, href: string): Promise<Page> {
+async function openNotices(
+  page: Page,
+  name: string,
+  href: string,
+  follow: (link: Locator) => Promise<void> = (link) => link.click(),
+): Promise<Page> {
   const problems = await collectProblems(page);
   await page.goto("/");
   await waitForDocument(page);
@@ -68,7 +73,7 @@ async function openNotices(page: Page, name: string, href: string): Promise<Page
   expect(await sign.evaluate((element) => getComputedStyle(element).stroke)).toBe(linkColour);
 
   const opened = page.context().waitForEvent("page");
-  await link.click();
+  await follow(link);
   const notices = await opened;
   await notices.waitForLoadState();
   expect(await notices.evaluate(() => window.opener)).toBeNull();
@@ -85,6 +90,16 @@ test("the Licenses link opens the third-party licence notices in a new tab", asy
   await expect(notices.locator("body")).toContainText(
     "The app bundles dependencies which contain the following licenses",
   );
+});
+
+// The same from the keyboard: Tab to the link (Option+Tab in WebKit, see tabTo), then Enter.
+test("the Licenses link opens the notices in a new tab from the keyboard too", async ({ page, browserName }) => {
+  const notices = await openNotices(page, "Licenses", "/third-party-licenses.txt", async (link) => {
+    await tabTo(page, browserName, link);
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Enter");
+  });
+  await expect(notices).toHaveURL(/\/third-party-licenses\.txt$/);
 });
 
 // The engine's WebAssembly package contains code from Rust crates and the Rust standard library, whose licences require their notices
