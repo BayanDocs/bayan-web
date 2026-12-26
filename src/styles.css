@@ -100,6 +100,30 @@ body {
   border-radius: 2px;
 }
 
+/* The sign after the text of a link that opens a new tab (NewTabLink in App.tsx), drawn with the link's own colour, so that it has the
+   contrast of the link's text in either theme and follows the colours of forced-colours modes. */
+.new-tab-sign {
+  width: 1em;
+  height: 1em;
+  margin-inline-start: 0.25em;
+  vertical-align: -0.125em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Text for assistive technology only, such as a link's "(opens in a new tab)": part of its element's name, invisible on screen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .ribbon {
   min-height: 96px;
   padding: 8px 16px;

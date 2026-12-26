@@ -64,13 +64,14 @@
 /tsconfig*.json @Gabrielc1925
 /vitest.config.* @Gabrielc1925
 /playwright.config.* @Gabrielc1925
-# The tests that guard these checks and properties, which a pull request can weaken too. The unit tests of the dependency policy's checks: check-policy.test.ts and pnpm-settings.test.ts, with their stand-ins for pnpm's configuration in fixtures/, check-lockfile-integrity.test.ts, audit.test.ts and pnpm-binary.test.ts.
+# The tests that guard these checks and properties, which a pull request can weaken too. The unit tests of the dependency policy's checks: check-policy.test.ts and pnpm-settings.test.ts, with their stand-ins for pnpm's configuration in fixtures/, check-lockfile-integrity.test.ts, audit.test.ts, pnpm-binary.test.ts and dev-setup.test.ts (dev-setup.sh refuses a browser build without a pinned SHA-256 before any download starts, and one whose download fails or does not match its pin, with nothing installed).
 /tests/unit/check-policy.test.ts @Gabrielc1925
 /tests/unit/pnpm-settings.test.ts @Gabrielc1925
 /tests/unit/fixtures/ @Gabrielc1925
 /tests/unit/check-lockfile-integrity.test.ts @Gabrielc1925
 /tests/unit/audit.test.ts @Gabrielc1925
 /tests/unit/pnpm-binary.test.ts @Gabrielc1925
+/tests/unit/dev-setup.test.ts @Gabrielc1925
 # Of the build's checks and of the engine's pin and files: sri.test.ts, check-licenses.test.ts, size-report.test.ts, engine-pin.test.ts (check-engine-pin.sh against Git repositories that it builds) and engine-files.test.ts (which files of the engine the app serves, with which hashes).
 /tests/unit/sri.test.ts @Gabrielc1925
 /tests/unit/check-licenses.test.ts @Gabrielc1925
@@ -92,10 +93,11 @@
 # Of the artifacts that jobs hand each other (FU-36): that every download in every workflow goes by the ID that the upload of a job it needs reported, never by a name, and that the job checks the ID first (workflow-artifacts.test.ts); and the reader of the workflows that this test and ubuntu-packages-lock.test.ts share, whose misreading could make both pass unchecked (workflows.ts).
 /tests/unit/workflow-artifacts.test.ts @Gabrielc1925
 /tests/unit/workflows.ts @Gabrielc1925
-# The end-to-end tests whose subject is one of these mechanisms, in three browsers: security.spec.ts (every security header on every resource of the build, no inline script, and scripts refused without their integrity hash or with changed bytes), engine.spec.ts (the engine's worker starts through the one Trusted Types policy, which refuses every other address, no second policy can be created, and the worker host gets the module's hash), protocol.spec.ts (a refused hello and messages that break the protocol end the engine's use), smoke.spec.ts (the only runtime check of cross-origin isolation, window.crossOriginIsolated, and the check that the whole app, engine included, loads with no Content Security Policy or Trusted Types violation) and licenses.spec.ts (the notices name every bundled package with its licence text).
+# The end-to-end tests whose subject is one of these mechanisms, in three browsers: security.spec.ts (every security header on every resource of the build, no inline script, and scripts refused without their integrity hash or with changed bytes), engine.spec.ts (the engine's worker starts through the one Trusted Types policy, which refuses every other address, no second policy can be created, and the worker host gets the module's hash), protocol.spec.ts (a refused hello and messages that break the protocol end the engine's use), depth.spec.ts (hostile nesting in the browsers' workers: the engine reads a configuration up to its depth limit and refuses one level more, and skips unknown fields of any depth in requests and recordings), smoke.spec.ts (the only runtime check of cross-origin isolation, window.crossOriginIsolated, and the check that the whole app, engine included, loads with no Content Security Policy or Trusted Types violation) and licenses.spec.ts (the notices name every bundled package with its licence text).
 /tests/e2e/security.spec.ts @Gabrielc1925
 /tests/e2e/engine.spec.ts @Gabrielc1925
 /tests/e2e/protocol.spec.ts @Gabrielc1925
+/tests/e2e/depth.spec.ts @Gabrielc1925
 /tests/e2e/smoke.spec.ts @Gabrielc1925
 /tests/e2e/licenses.spec.ts @Gabrielc1925
 # The helpers whose weakening would make those specs pass, not fail: collect-problems.ts is the end-to-end tests' only detector of Content Security Policy and Trusted Types violations (its securitypolicyviolation listener), and `expect(await problems()).toEqual([])` is the only check that none occurred in engine.spec.ts's Trusted Types test, in protocol.spec.ts's refused-hello tests, in smoke.spec.ts and in other specs; engine-failures.ts's rewriteHello records every message the app sends, which sentTypes() returns for protocol.spec.ts's checks that the app sends nothing after a refused hello. document.ts stays out: a helper there that stopped doing its part makes the specs fail, not pass (the security review of bayan-web#25).

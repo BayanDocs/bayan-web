@@ -42,24 +42,74 @@ test("the app works when the browser blocks site storage", async ({ page }) => {
   expect(await problems()).toEqual([]);
 });
 
-test("the title bar links to the third-party licence notices", async ({ page }) => {
+/**
+ * Opens the app with its document, follows the title bar's link to licence notices named `name` with `follow` (a click, unless a test
+ * says otherwise), and returns the tab it opened. The notices open in a new tab, so that following the link never leaves the editor and
+ * its unsaved work (bayan-web#2): the app's tab stays as it was, not even reloaded, and the new tab has no handle on it (noopener). The
+ * link says that it opens a new tab twice, as WCAG technique G201 asks: its name says so to assistive technology, and a drawn sign after
+ * its text shows everyone who sees it. The sign is hidden from assistive technology, so that the name stays exact, and drawn in the
+ * link's own colour, so that it has the contrast of the link's text, which axe checks, in both themes.
+ */
+async function openNotices(
+  page: Page,
+  name: string,
+  href: string,
+  follow: (link: Locator) => Promise<void> = (link) => link.click(),
+): Promise<Page> {
+  const problems = await collectProblems(page);
   await page.goto("/");
-  const link = page.getByRole("banner").getByRole("link", { name: "Licenses", exact: true });
-  await expect(link).toHaveAttribute("href", "/third-party-licenses.txt");
-  await link.click();
-  await expect(page).toHaveURL(/\/third-party-licenses\.txt$/);
-  await expect(page.locator("body")).toContainText("The app bundles dependencies which contain the following licenses");
+  await waitForDocument(page);
+  await page.evaluate(() => Object.defineProperty(window, "stillTheSamePage", { value: true }));
+  const link = page.getByRole("banner").getByRole("link", { name: `${name} (opens in a new tab)`, exact: true });
+  await expect(link).toHaveAccessibleName(`${name} (opens in a new tab)`);
+  await expect(link).toHaveAttribute("href", href);
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  const sign = link.locator("svg");
+  await expect(sign).toBeVisible();
+  await expect(sign).toHaveAttribute("aria-hidden", "true");
+  await expect(link.getByRole("img")).toHaveCount(0);
+  const linkColour = await link.evaluate((element) => getComputedStyle(element).color);
+  expect(await sign.evaluate((element) => getComputedStyle(element).stroke)).toBe(linkColour);
+
+  const opened = page.context().waitForEvent("page");
+  await follow(link);
+  const notices = await opened;
+  await notices.waitForLoadState();
+  expect(await notices.evaluate(() => window.opener)).toBeNull();
+  expect(new URL(page.url()).pathname).toBe("/");
+  expect(await page.evaluate(() => "stillTheSamePage" in window)).toBe(true);
+  await expect(page.locator(".document-view")).toHaveAttribute("data-engine-state", "ready");
+  expect(await problems()).toEqual([]);
+  return notices;
+}
+
+test("the Licenses link opens the third-party licence notices in a new tab", async ({ page }) => {
+  const notices = await openNotices(page, "Licenses", "/third-party-licenses.txt");
+  await expect(notices).toHaveURL(/\/third-party-licenses\.txt$/);
+  await expect(notices.locator("body")).toContainText(
+    "The app bundles dependencies which contain the following licenses",
+  );
+});
+
+// The same from the keyboard: Tab to the link (Option+Tab in WebKit, see tabTo), then Enter.
+test("the Licenses link opens the notices in a new tab from the keyboard too", async ({ page, browserName }) => {
+  const notices = await openNotices(page, "Licenses", "/third-party-licenses.txt", async (link) => {
+    await tabTo(page, browserName, link);
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Enter");
+  });
+  await expect(notices).toHaveURL(/\/third-party-licenses\.txt$/);
 });
 
 // The engine's WebAssembly package contains code from Rust crates and the Rust standard library, whose licences require their notices
 // to accompany every copy (WEB-002; config/engine-files.ts publishes them from the package).
-test("the title bar links to the engine's licence notices", async ({ page, request }) => {
-  await page.goto("/");
-  const link = page.getByRole("banner").getByRole("link", { name: "Engine licenses", exact: true });
-  await expect(link).toHaveAttribute("href", "/engine-licenses/THIRD-PARTY-LICENSES.txt");
-  await link.click();
-  await expect(page).toHaveURL(/\/engine-licenses\/THIRD-PARTY-LICENSES\.txt$/);
-  await expect(page.locator("body")).toContainText("Third-party software in the BayanDocs engine WebAssembly package");
+test("the Engine licenses link opens the engine's licence notices in a new tab", async ({ page, request }) => {
+  const notices = await openNotices(page, "Engine licenses", "/engine-licenses/THIRD-PARTY-LICENSES.txt");
+  await expect(notices).toHaveURL(/\/engine-licenses\/THIRD-PARTY-LICENSES\.txt$/);
+  await expect(notices.locator("body")).toContainText(
+    "Third-party software in the BayanDocs engine WebAssembly package",
+  );
   for (const path of [
     "RUST-STANDARD-LIBRARY-COPYRIGHT.html",
     "LICENSES/GPL-3.0-or-later.txt",
