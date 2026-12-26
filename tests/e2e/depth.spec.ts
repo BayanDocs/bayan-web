@@ -27,7 +27,7 @@ import { collectProblems } from "./collect-problems.ts";
 //
 // The engine's other limits on nesting cannot be reached through the protocol at that commit: bayan-crdt's values (16 levels) and
 // bayan-model's tables (32) are not part of the engine yet, which opens its mock document whatever a document's bytes hold, and the
-// accessibility tree's 64 levels apply only to trees that the engine builds itself, the mock document's three levels deep. A configuration
+// accessibility tree's 64 levels apply only to trees that the engine builds itself, the mock document's four levels deep. A configuration
 // is the one input that the engine recurses into as deeply as it nests (limits.rs).
 //
 // The margin, measured on 2026-12-25 with the release build of the engine that the app serves (bayan-core.pin), on Linux x86-64: how many
