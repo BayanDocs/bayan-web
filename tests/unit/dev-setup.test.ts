@@ -22,7 +22,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { pnpmBinaryPin } from "../../scripts/pnpm-binary.ts";
 
 const root = join(import.meta.dirname, "../..");
@@ -202,6 +202,14 @@ function runScript(browsers: string[], downloads: Download[] = []): Run {
 const slow = { timeout: 60_000 };
 
 describe("dev-setup.sh's browser downloads", () => {
+  // The script takes the Node.js that runs these tests, which PATH gives it, as installed only when it is the version of .nvmrc. With
+  // any other it would download Node.js, which the stand-in curl refuses, so that every test would fail without saying why.
+  beforeAll(() => {
+    expect(process.version, "run the tests with the Node.js of .nvmrc, which scripts/dev-setup.sh installs").toBe(
+      `v${read(".nvmrc").trim()}`,
+    );
+  });
+
   it("reads two pinned archives from the script", () => {
     expect(firstUrl).toMatch(/^https:\/\//);
     expect(secondUrl).toMatch(/^https:\/\//);
