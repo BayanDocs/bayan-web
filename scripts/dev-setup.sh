@@ -213,9 +213,14 @@ setup_node() {
   if [ "$("$dir/bin/node" --version 2>/dev/null || true)" != "v$NODE_VERSION" ]; then
     log "Node.js $NODE_VERSION: downloading and verifying the $target build"
     fetch_verified "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-$target.tar.xz" "$sha" "$TMP_ROOT/node.tar.xz"
-    mkdir -p "$TOOLS_DIR"
-    rm -rf "$dir"
-    tar -xJf "$TMP_ROOT/node.tar.xz" -C "$TOOLS_DIR" --no-same-owner
+    # Unpacked beside its place and moved there only when complete, as the browsers are: a run that stops while tar unpacks (Ctrl-C, or
+    # a signal to the script, whose trap stops tar, see cleanup) leaves only the .partial folder, which the next run removes, never a
+    # partial Node.js whose bin/node would pass the check above.
+    rm -rf "$dir" "$dir.partial"
+    mkdir -p "$dir.partial"
+    tar -xJf "$TMP_ROOT/node.tar.xz" -C "$dir.partial" --no-same-owner
+    mv "$dir.partial/node-v$NODE_VERSION-$target" "$dir"
+    rm -rf "$dir.partial"
   fi
   prepend_path "$dir/bin"
   log "Node.js $NODE_VERSION: installed in $dir"
