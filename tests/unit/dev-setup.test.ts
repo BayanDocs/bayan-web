@@ -75,9 +75,11 @@ interface Run {
 function runScript(browsers: string[], downloads: Download[] = []): Run {
   const dir = mkdtempSync(join(tmpdir(), "dev-setup-"));
   folders.push(dir);
-  const [bin, tools, home, temp, installs] = ["bin", "tools", "home", "temp", "browsers"].map((name) =>
-    join(dir, name),
-  );
+  const bin = join(dir, "bin");
+  const tools = join(dir, "tools");
+  const home = join(dir, "home");
+  const temp = join(dir, "temp");
+  const installs = join(dir, "browsers");
   const log = join(dir, "curl.log");
   for (const folder of [bin, home, temp, installs]) mkdirSync(folder);
 
