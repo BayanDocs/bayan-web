@@ -64,13 +64,14 @@
 /tsconfig*.json @Gabrielc1925
 /vitest.config.* @Gabrielc1925
 /playwright.config.* @Gabrielc1925
-# The tests that guard these checks and properties, which a pull request can weaken too. The unit tests of the dependency policy's checks: check-policy.test.ts and pnpm-settings.test.ts, with their stand-ins for pnpm's configuration in fixtures/, check-lockfile-integrity.test.ts, audit.test.ts and pnpm-binary.test.ts.
+# The tests that guard these checks and properties, which a pull request can weaken too. The unit tests of the dependency policy's checks: check-policy.test.ts and pnpm-settings.test.ts, with their stand-ins for pnpm's configuration in fixtures/, check-lockfile-integrity.test.ts, audit.test.ts, pnpm-binary.test.ts and dev-setup.test.ts (dev-setup.sh refuses a browser build without a pinned SHA-256 before any download starts, and one whose download fails or does not match its pin, with nothing installed).
 /tests/unit/check-policy.test.ts @Gabrielc1925
 /tests/unit/pnpm-settings.test.ts @Gabrielc1925
 /tests/unit/fixtures/ @Gabrielc1925
 /tests/unit/check-lockfile-integrity.test.ts @Gabrielc1925
 /tests/unit/audit.test.ts @Gabrielc1925
 /tests/unit/pnpm-binary.test.ts @Gabrielc1925
+/tests/unit/dev-setup.test.ts @Gabrielc1925
 # Of the build's checks and of the engine's pin and files: sri.test.ts, check-licenses.test.ts, size-report.test.ts, engine-pin.test.ts (check-engine-pin.sh against Git repositories that it builds) and engine-files.test.ts (which files of the engine the app serves, with which hashes).
 /tests/unit/sri.test.ts @Gabrielc1925
 /tests/unit/check-licenses.test.ts @Gabrielc1925
