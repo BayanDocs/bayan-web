@@ -91,9 +91,11 @@ TOOLS_DIR="${BAYANDOCS_TOOLS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/bayandocs
 PATH_ADDED="" # directories this script put on PATH, for the hint printed at the end
 TMP_ROOT="$(mktemp -d)" # downloads go here; removed however the script ends (cleanup)
 
-# Runs however the script ends. It first stops the browser downloads that still run in the background (setup_browsers starts them),
-# because each would otherwise fail on the removed folder after the script had stopped, with a second error about a file that was
-# fine. `wait` collects them; its errors are discarded, because bash 3.2 reports each stopped download there ("Terminated").
+# Runs however the script ends. It first stops every command that the script started and that still runs: the browser downloads that
+# setup_browsers runs in the background and, when a signal ends the script, the command in the foreground too, which bash then also
+# lists as a running job. A download would otherwise fail on the removed folder after the script had stopped, with a second error
+# about a file that was fine. `wait` collects them; its errors are discarded, because bash 3.2 reports each stopped command there
+# ("Terminated").
 cleanup() {
   local running
   running="$(jobs -pr)"
