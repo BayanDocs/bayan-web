@@ -12,12 +12,18 @@ function initialTheme(): Theme {
 
 /**
  * A title-bar link that opens in a new tab, so that following it never leaves the editor and its unsaved work (bayan-web#2). noopener
- * gives that tab no handle on this window (window.opener), and the link's name says, for assistive technology, that it opens a new tab.
+ * gives that tab no handle on this window (window.opener). The link says that it opens a new tab twice, as WCAG technique G201 asks: a
+ * sign after its text shows it, and its name says it for assistive technology. The sign, a box with an arrow leaving it, is drawn here
+ * rather than taken from an icon set, styled by `.new-tab-sign` in the link's own colour, and hidden from assistive technology, which
+ * the name already tells.
  */
 function NewTabLink({ href, children }: { href: string; children: string }) {
   return (
     <a className="title-bar__link" href={href} target="_blank" rel="noopener noreferrer">
       {children}
+      <svg className="new-tab-sign" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M6.5 4H3v9h9V9.5M7.5 8.5l6-6M9 2.5h4.5V7" />
+      </svg>
       <span className="visually-hidden"> (opens in a new tab)</span>
     </a>
   );

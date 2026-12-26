@@ -45,7 +45,10 @@ test("the app works when the browser blocks site storage", async ({ page }) => {
 /**
  * Opens the app with its document, follows the title bar's link to licence notices named `name`, and returns the tab it opened. The
  * notices open in a new tab, so that following the link never leaves the editor and its unsaved work (bayan-web#2): the app's tab stays
- * as it was, not even reloaded, and the new tab has no handle on it (noopener). The link's name tells assistive technology so.
+ * as it was, not even reloaded, and the new tab has no handle on it (noopener). The link says that it opens a new tab twice, as WCAG
+ * technique G201 asks: its name says so to assistive technology, and a drawn sign after its text shows everyone who sees it. The sign is
+ * hidden from assistive technology, so that the name stays exact, and drawn in the link's own colour, so that it has the contrast of the
+ * link's text, which axe checks, in both themes.
  */
 async function openNotices(page: Page, name: string, href: string): Promise<Page> {
   const problems = await collectProblems(page);
@@ -53,9 +56,16 @@ async function openNotices(page: Page, name: string, href: string): Promise<Page
   await waitForDocument(page);
   await page.evaluate(() => Object.defineProperty(window, "stillTheSamePage", { value: true }));
   const link = page.getByRole("banner").getByRole("link", { name: `${name} (opens in a new tab)`, exact: true });
+  await expect(link).toHaveAccessibleName(`${name} (opens in a new tab)`);
   await expect(link).toHaveAttribute("href", href);
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  const sign = link.locator("svg");
+  await expect(sign).toBeVisible();
+  await expect(sign).toHaveAttribute("aria-hidden", "true");
+  await expect(link.getByRole("img")).toHaveCount(0);
+  const linkColour = await link.evaluate((element) => getComputedStyle(element).color);
+  expect(await sign.evaluate((element) => getComputedStyle(element).stroke)).toBe(linkColour);
 
   const opened = page.context().waitForEvent("page");
   await link.click();
