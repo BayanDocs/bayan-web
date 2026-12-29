@@ -20,7 +20,9 @@ export default defineConfig({
   },
   build: {
     target: "es2024",
-    // No source maps in production output: they would publish a second copy of the code with no benefit to users (source is linked from the app instead).
+    // No source maps in production output: they would publish a second copy of the code with no benefit to users, who find its source in
+    // the bayan-web repository. The app does not link to it yet: OPS-08 asks for a "Source code" link to the exact source of the running
+    // version, which WEB-103 adds.
     sourcemap: false,
     // Vite's polyfill for <link rel="modulepreload"> is not needed by the browsers we support (PLT-02), so leave it out of the bundle.
     modulePreload: { polyfill: false },

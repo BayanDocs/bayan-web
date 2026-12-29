@@ -5,6 +5,11 @@ import { recordedPnpmConfig } from "./fixtures/pnpm-config.ts";
 
 const read = (file: string) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
 
+// The pinned versions come from package.json and .nvmrc, never from this file, so that a dependency update changes no test (bayan-web#31).
+const packageManager: string = JSON.parse(read("package.json")).packageManager;
+/** The pinned pnpm's version, from package.json's packageManager (pnpm@x.y.z+sha512.<hex>). */
+const pinnedPnpm = /^pnpm@(\d+\.\d+\.\d+)\+sha512\./.exec(packageManager)?.[1] ?? "";
+
 function repositoryInput(): PolicyInput {
   const nvmrc = read(".nvmrc");
   return {
@@ -32,7 +37,7 @@ describe("dependency policy check", () => {
 
   it("rejects an unpinned or unhashed package manager", () => {
     const input = repositoryInput();
-    input.packageJson.packageManager = "pnpm@12.30.1";
+    input.packageJson.packageManager = `pnpm@${pinnedPnpm}`; // the pinned version without its hash
     expect(checkPolicy(input).join("\n")).toContain("sha512");
   });
 
@@ -92,7 +97,8 @@ describe("dependency policy check", () => {
 
   it("accepts the pinned pnpm as the running package manager", () => {
     const input = repositoryInput();
-    input.userAgent = "pnpm/12.30.1 npm/? node/v24.24.0 linux x64";
+    expect(pinnedPnpm).toMatch(/^\d+\.\d+\.\d+$/);
+    input.userAgent = `pnpm/${pinnedPnpm} npm/? node/v${input.nvmrc.trim()} linux x64`;
     expect(checkPolicy(input)).toEqual([]);
   });
 
