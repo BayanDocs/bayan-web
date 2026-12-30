@@ -110,6 +110,10 @@ cleanup() {
   rm -rf "$TMP_ROOT"
 }
 trap cleanup EXIT
+# Ctrl-C ends the script, and cleanup runs. Without this trap, bash forgets a Ctrl-C that the command in the foreground survives, such as
+# one that arrives when the command is about to end, and carries on with the next command. The trap removes itself and sends the script
+# the signal again, which then ends it, so that whatever started the script sees that Ctrl-C did.
+trap 'trap - INT; kill -INT "$$"' INT
 
 log() { printf '[dev-setup] %s\n' "$*"; }
 die() {
@@ -322,8 +326,10 @@ EOF
   # Each one is checked against its pin as soon as it has arrived, before it is unpacked.
   while IFS='|' read -r pid number location url sha; do
     [ -n "$pid" ] || continue
-    name="$(basename "$location")"
+    # No other command comes between the start of the last download and this: even with its trap, bash forgets a Ctrl-C that arrives in
+    # the moment in which a command substitution ends.
     wait "$pid" || die "could not download $url"
+    name="$(basename "$location")"
     check_sha256 "$url" "$sha" "$TMP_ROOT/browser-$number.zip"
     mkdir -p "$(dirname "$location")"
     rm -rf "$location" "$location.partial"

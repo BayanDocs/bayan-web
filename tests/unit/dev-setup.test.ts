@@ -66,8 +66,8 @@ interface Download {
    * ten seconds.
    */
   does: "fail" | "send wrong bytes" | "take its time";
-  /** A signal that it sends the script first, also once the other download has started. */
-  signal?: "TERM";
+  /** A signal that it sends the script first, also once the other download has started: INT, as Ctrl-C does, or TERM. */
+  signal?: "INT" | "TERM";
 }
 
 const folders: string[] = [];
@@ -324,6 +324,36 @@ describe("dev-setup.sh's browser downloads", () => {
     expect(run.signal).toBe("SIGTERM");
     expect(run.errors).toEqual([]);
     expect(run.downloads).toEqual([`start ${pnpm.url}`]);
+    expect(run.leftInTemp).toEqual([]);
+  });
+
+  // In a terminal, Ctrl-C sends SIGINT to the downloads as well, but bash starts a background command with SIGINT ignored, so only the
+  // script can stop them.
+  it("stops the downloads and ends at once, without a word, at Ctrl-C", slow, () => {
+    const run = runScript(
+      [firstUrl, secondUrl],
+      [
+        { url: firstUrl, does: "take its time", signal: "INT" },
+        { url: secondUrl, does: "take its time" },
+      ],
+    );
+
+    expect(run.signal).toBe("SIGINT");
+    expect(run.errors).toEqual([]);
+    // Both downloads had started, and both were stopped before they ended.
+    expect(run.downloads.sort()).toEqual([`start ${firstUrl}`, `start ${secondUrl}`].sort());
+    expect(run.installed).toEqual([]);
+    expect(run.leftInTemp).toEqual([]);
+  });
+
+  // bash forgets a Ctrl-C that the command in the foreground survives, such as one that arrives when the command is about to end, unless
+  // the script traps it. The script would then carry on here, and refuse the bytes that it got.
+  it("ends at Ctrl-C also when the download in the foreground survives it", slow, () => {
+    const run = runScript([], [{ url: pnpm.url, does: "send wrong bytes", signal: "INT" }]);
+
+    expect(run.signal).toBe("SIGINT");
+    expect(run.errors).toEqual([]);
+    expect(run.downloads).toEqual([`start ${pnpm.url}`, `finished ${pnpm.url}`]);
     expect(run.leftInTemp).toEqual([]);
   });
 
