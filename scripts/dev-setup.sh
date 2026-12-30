@@ -94,15 +94,18 @@ TMP_ROOT="$(mktemp -d)" # downloads go here; removed however the script ends (cl
 # Runs however the script ends. It first stops every command that the script started and that still runs: the browser downloads that
 # setup_browsers runs in the background and, when a signal ends the script, the command in the foreground too, which bash then also
 # lists as a running job. A download would otherwise fail on the removed folder after the script had stopped, with a second error
-# about a file that was fine. `wait` collects them; its errors are discarded, because bash 3.2 reports each stopped command there
-# ("Terminated").
+# about a file that was fine. Then it waits for each command that it stopped, with bash's own messages discarded, because bash reports
+# a stopped command ("Terminated") the next time it waits for one. It names their process IDs: a plain `wait` never waits for the
+# command in the foreground, nor for a download that has already ended, so bash would report either one after `rm`, for everyone to
+# see. A command that the script may not stop, such as apt-get under sudo, is not waited for.
 cleanup() {
-  local running
-  running="$(jobs -pr)"
-  if [ -n "$running" ]; then
+  local pid stopped=""
+  for pid in $(jobs -pr); do
+    if kill "$pid" 2>/dev/null; then stopped="$stopped $pid"; fi
+  done
+  if [ -n "$stopped" ]; then
     # shellcheck disable=SC2086 # one process ID per word
-    kill $running 2>/dev/null || true
-    wait 2>/dev/null || true
+    wait $stopped 2>/dev/null || true
   fi
   rm -rf "$TMP_ROOT"
 }

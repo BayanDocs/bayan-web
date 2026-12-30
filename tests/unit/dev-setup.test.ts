@@ -1,12 +1,13 @@
 // scripts/dev-setup.sh downloads the browser builds that Playwright names in the background, all at once, and stops when one has no
 // pinned SHA-256 or when a download fails or does not match its pin (bayan-web#2, item 1). These tests run the whole script with
-// /bin/bash, as CI does (bash 3.2 on macOS), with stand-ins first on PATH for curl, which fails, sends the wrong bytes or takes its time
-// as each test asks, and for pnpm, which answers Playwright's dry run with a plan that the test writes. The stand-in pnpm sits where the
-// script keeps the verified binary, with the sha512 that pnpm-lock.yaml records for this machine, so the script takes it as installed;
-// Node.js is the one that runs the tests, the version that the gate requires. The tests show that the script then prints only the error
-// that says why it stopped: a browser without a pin is refused before any download starts, and a download that still runs when the
-// script stops is stopped with it, rather than failing afterwards on the folder that the script removed, with a second error that
-// names a file that was fine.
+// /bin/bash, as CI does (bash 3.2 on macOS), with stand-ins first on PATH for curl, which fails, sends the wrong bytes, takes its time
+// or sends the script a signal as each test asks, and for pnpm, which answers Playwright's dry run with a plan that the test writes. The
+// stand-in pnpm sits where the script keeps the verified binary, with the sha512 that pnpm-lock.yaml records for this machine, so the
+// script takes it as installed; Node.js is the one that runs the tests, the version that the gate requires. The tests show that the
+// script then prints only the error that says why it stopped, and nothing when a signal stopped it: a browser without a pin is refused
+// before any download starts, and a download that still runs when the script stops is stopped with it, without a message from bash about
+// that ("Terminated"), rather than failing afterwards on the folder that the script removed, with a second error that names a file that
+// was fine.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -45,14 +46,22 @@ function hostTarget(): string {
     : "darwin-x64";
 }
 
+/** The pnpm that the script installs on this machine: its version, and the URL and the sha512 of its binary, from pnpm-lock.yaml. */
+const pnpm = pnpmBinaryPin(JSON.parse(read("package.json")).packageManager, read("pnpm-lock.yaml"), hostTarget());
+
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
-/**
- * What the stand-in curl does with one URL: fail, or send bytes that are not the browser, once the other download has started; or take
- * ten seconds.
- */
-type Download = { url: string; does: "fail" | "send wrong bytes" | "take its time" };
+interface Download {
+  url: string;
+  /**
+   * What the stand-in curl does with the URL: fail, or send bytes that are not the browser, once the other download has started; or take
+   * ten seconds.
+   */
+  does: "fail" | "send wrong bytes" | "take its time";
+  /** A signal that it sends the script first, also once the other download has started. */
+  signal?: "TERM";
+}
 
 const folders: string[] = [];
 afterEach(() => {
@@ -61,9 +70,14 @@ afterEach(() => {
 
 interface Run {
   status: number | null;
+  /** The signal that ended the script, if one did. */
+  signal: NodeJS.Signals | null;
   /** What the script printed on standard error, one line per item, after every process that it started has ended. */
   errors: string[];
-  /** The stand-in curl's log: "start <url>" when a download starts, "finished <url>" or "failed <url>" when it ends. */
+  /**
+   * The stand-in curl's log: "start <url>" when a download starts, "finished <url>" or "failed <url>" when it ends; and the "gone" of
+   * `killUntilGone`.
+   */
   downloads: string[];
   /** The browser folders the script installed. */
   installed: string[];
@@ -71,8 +85,12 @@ interface Run {
   leftInTemp: string[];
 }
 
-/** Runs the script with a plan that names `browsers` (each a URL), and a stand-in curl that does what `downloads` says. */
-function runScript(browsers: string[], downloads: Download[] = []): Run {
+/**
+ * Runs the script with a plan that names `browsers` (each a URL), and a stand-in curl that does what `downloads` says. pnpm is installed
+ * already, unless `downloads` names its URL. With `killUntilGone`, the script's `kill` comes back only when the processes that it
+ * stopped are gone, and then logs "gone".
+ */
+function runScript(browsers: string[], downloads: Download[] = [], { killUntilGone = false } = {}): Run {
   const dir = mkdtempSync(join(tmpdir(), "dev-setup-"));
   folders.push(dir);
   const bin = join(dir, "bin");
@@ -83,11 +101,11 @@ function runScript(browsers: string[], downloads: Download[] = []): Run {
   const log = join(dir, "curl.log");
   for (const folder of [bin, home, temp, installs]) mkdirSync(folder);
 
-  const lockfile = read("pnpm-lock.yaml");
-  const pnpm = pnpmBinaryPin(JSON.parse(read("package.json")).packageManager, lockfile, hostTarget());
   const pnpmDir = join(tools, `pnpm-${pnpm.version}`);
   mkdirSync(pnpmDir, { recursive: true });
-  writeFileSync(join(pnpmDir, ".lockfile-integrity"), `${pnpm.integrity}\n`);
+  if (!downloads.some((download) => download.url === pnpm.url)) {
+    writeFileSync(join(pnpmDir, ".lockfile-integrity"), `${pnpm.integrity}\n`);
+  }
   const plan = join(dir, "plan.txt");
   writeFileSync(
     plan,
@@ -138,7 +156,9 @@ function runScript(browsers: string[], downloads: Download[] = []): Run {
       '  while ! grep -qxF "start $1" "$log" && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done',
       "}",
       'case "$url" in',
-      ...downloads.map(({ url, does }) => {
+      ...downloads.map(({ url, does, signal }) => {
+        // The script itself is the parent process: its own shell starts every curl.
+        const first = signal === undefined ? [] : [`started ${shellQuote(other(url))}`, `kill -${signal} "$PPID"`];
         const action = {
           fail: [
             `started ${shellQuote(other(url))}`,
@@ -165,7 +185,7 @@ function runScript(browsers: string[], downloads: Download[] = []): Run {
             "exit 23",
           ],
         }[does];
-        return `  ${shellQuote(url)})\n    ${action.join("\n    ")}\n    ;;`;
+        return `  ${shellQuote(url)})\n    ${[...first, ...action].join("\n    ")}\n    ;;`;
       }),
       '  *) echo "stand-in curl: no download planned for $url" >&2; exit 1 ;;',
       "esac",
@@ -173,6 +193,21 @@ function runScript(browsers: string[], downloads: Download[] = []): Run {
     ].join("\n"),
   );
   for (const program of [join(pnpmDir, "pnpm"), join(bin, "curl")]) chmodSync(program, 0o755);
+  // The script's bash reads this file before the script when BASH_ENV names it. It uses only what is built into bash, because after any
+  // other command bash 3.2 would already have reported the stopped process.
+  const startUp = join(dir, "start-up.sh");
+  writeFileSync(
+    startUp,
+    [
+      "kill() {",
+      '  builtin kill "$@" || return',
+      "  local pid",
+      '  for pid in "$@"; do while builtin kill -0 "$pid" 2>/dev/null; do :; done; done',
+      `  echo gone >>${shellQuote(log)}`,
+      "}",
+      "",
+    ].join("\n"),
+  );
 
   const result = spawnSync("/bin/bash", [script], {
     // Only what the script needs: no GITHUB_PATH, so that it changes nothing for a CI job's later steps.
@@ -181,12 +216,14 @@ function runScript(browsers: string[], downloads: Download[] = []): Run {
       HOME: home,
       TMPDIR: temp,
       BAYANDOCS_TOOLS_DIR: tools,
+      ...(killUntilGone ? { BASH_ENV: startUp } : {}),
     },
     encoding: "utf8",
     timeout: 60_000,
   });
   return {
     status: result.status,
+    signal: result.signal,
     errors: result.stderr.split("\n").filter((line) => line !== ""),
     downloads: existsSync(log)
       ? readFileSync(log, "utf8")
@@ -243,6 +280,36 @@ describe("dev-setup.sh's browser downloads", () => {
     // The second download had started, and was stopped before it ended.
     expect(run.downloads.filter((line) => line.endsWith(` ${secondUrl}`))).toEqual([`start ${secondUrl}`]);
     expect(run.installed).toEqual([]);
+    expect(run.leftInTemp).toEqual([]);
+  });
+
+  // In this order, bash 3.2 once printed "Terminated" for the stopped download in CI on macOS (WEB-DEVSETUP-TERMINATED). In the test
+  // above, the script mostly waits for the download before it has ended, so that test failed only now and then.
+  it("prints nothing about a stopped download that has ended before the script waits for it", slow, () => {
+    const run = runScript(
+      [firstUrl, secondUrl],
+      [
+        { url: firstUrl, does: "fail" },
+        { url: secondUrl, does: "take its time" },
+      ],
+      { killUntilGone: true },
+    );
+
+    expect(run.errors).toEqual([
+      "curl: (22) The requested URL returned error: 404",
+      `[dev-setup] error: could not download ${firstUrl}`,
+    ]);
+    expect(run.downloads).toContain("gone");
+  });
+
+  // A signal that ends the script makes it stop the command in the foreground too. bash 5 reports that one, unlike a stopped background
+  // command, so this test guards the script's silence on Linux as well.
+  it("prints nothing about a download in the foreground that it stops when a signal ends it", slow, () => {
+    const run = runScript([], [{ url: pnpm.url, does: "take its time", signal: "TERM" }]);
+
+    expect(run.signal).toBe("SIGTERM");
+    expect(run.errors).toEqual([]);
+    expect(run.downloads).toEqual([`start ${pnpm.url}`]);
     expect(run.leftInTemp).toEqual([]);
   });
 
