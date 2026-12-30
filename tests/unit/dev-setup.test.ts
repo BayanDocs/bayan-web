@@ -7,7 +7,7 @@
 // script then prints only the error that says why it stopped, and nothing when a signal stopped it: a browser without a pin is refused
 // before any download starts, and a download that still runs when the script stops is stopped with it, without a message from bash about
 // that ("Terminated"), rather than failing afterwards on the folder that the script removed, with a second error that names a file that
-// was fine.
+// was fine. Every test that downloads also checks the options that keep a download secure, because the stand-in curl refuses any others.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -48,6 +48,13 @@ function hostTarget(): string {
 
 /** The pnpm that the script installs on this machine: its version, and the URL and the sha512 of its binary, from pnpm-lock.yaml. */
 const pnpm = pnpmBinaryPin(JSON.parse(read("package.json")).packageManager, read("pnpm-lock.yaml"), hostTarget());
+
+/**
+ * The options that the script must give curl for every download, besides those for retries: HTTPS only, after a redirect too, with TLS
+ * 1.2 or later, and an error when the server answers with one, instead of its error page as the file. The stand-in curl refuses a call
+ * that lacks one of them or has any other, such as --insecure.
+ */
+const curlOptions = ["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "-fsSL"];
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
@@ -142,12 +149,19 @@ function runScript(browsers: string[], downloads: Download[] = [], { killUntilGo
       "# A stand-in for curl (tests/unit/dev-setup.test.ts): logs each download and does with it what the test asks.",
       "out=",
       "url=",
+      "options=",
       'while [ "$#" -gt 0 ]; do',
       '  case "$1" in',
       '    -o) out="$2"; shift 2 ;;',
-      '    *) url="$1"; shift ;;',
+      "    --retry | --retry-delay) shift 2 ;;",
+      '    https://*) url="$1"; shift ;;',
+      '    *) options="$options [$1]"; shift ;;',
       "  esac",
       "done",
+      `if [ "$options" != ${shellQuote(curlOptions.map((option) => ` [${option}]`).join(""))} ]; then`,
+      '  echo "stand-in curl: refused the options$options" >&2',
+      "  exit 2",
+      "fi",
       `log=${shellQuote(log)}`,
       'echo "start $url" >>"$log"',
       "# Waits, for at most ten seconds, until the download of $1 has started too.",
