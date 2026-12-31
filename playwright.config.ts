@@ -31,9 +31,10 @@ export default defineConfig({
     // For the same reason WebKit's assertions that wait (toHaveText, expect.poll and the like) get 30 s instead of Playwright's default
     // 5 s. The page answers a test only between two frames, and one look of expect.poll at an element takes two answers, so two slow
     // frames can use up 5 s before a single look is finished: that failed canvas.spec.ts in the nightly run of 2026-12-30, although the
-    // page showed what the test expected (WEB-CANVAS-TIMING). The longest frame that CI measured on that runner in December 2026 took
-    // 7.5 s in WebKit, so 30 s is twice the time of two such frames; in Chromium and Firefox, which keep the default, it took less than
-    // 0.9 s. The limit decides how long a test waits, not what it checks; measurements.spec.ts measures how fast the app is.
+    // page showed what the test expected (WEB-CANVAS-TIMING). In 69 runs on that runner in December 2026 WebKit's longest frame took
+    // 7.5 s, so 30 s is twice the time of two such frames. Chromium's took 1.1 s and Firefox's 0.5 s, so these two keep the default,
+    // which is more than twice the time of two of theirs. The limit decides how long a test waits, not what it checks;
+    // measurements.spec.ts measures how fast the app is.
     { name: "webkit", use: { ...devices["Desktop Safari"] }, timeout: 90_000, expect: { timeout: 30_000 } },
   ],
   webServer: {
