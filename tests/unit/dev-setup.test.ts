@@ -436,4 +436,16 @@ describe("dev-setup.sh's browser downloads", () => {
     expect(run.installed).toEqual([]);
     expect(run.leftInTemp).toEqual([]);
   });
+
+  it("refuses a pnpm that does not match the sha512 in pnpm-lock.yaml", slow, () => {
+    const run = runScript([], [{ url: pnpm.url, does: "send wrong bytes" }]);
+
+    expect(run.status).toBe(1);
+    expect(run.errors).toEqual([
+      expect.stringContaining(`checksum mismatch: expected ${pnpm.integrity}, got sha512-`),
+      "[dev-setup] error: the pnpm download does not match the sha512 in pnpm-lock.yaml; refusing to use it",
+    ]);
+    expect(run.downloads).toEqual([`start ${pnpm.url}`, `finished ${pnpm.url}`]);
+    expect(run.leftInTemp).toEqual([]);
+  });
 });
