@@ -3,9 +3,9 @@ import { expect, type Page } from "@playwright/test";
 /**
  * How long to wait for the engine to start and for the tiles to arrive. The compositor asks for the next tile in the animation frame
  * after the last one arrived, so filling a page takes about one frame per tile, and where the browser's frames are slow its 12 to 18
- * tiles need more than Playwright's default 5 s: WebKit's single frames took up to 3 s on CI's macOS 26 Intel runner, and it is slow in
- * containers without a graphics processor too, where it draws in software. These waits check that the engine starts and the tiles
- * arrive, not how fast; measurements.spec.ts measures that.
+ * tiles need more than Playwright's default 5 s: in 69 runs on CI's macOS 26 Intel runner in December 2026 WebKit's longest frame took
+ * 7.5 s, and it is slow in containers without a graphics processor too, where it draws in software. These waits check that the engine
+ * starts and the tiles arrive, not how fast; measurements.spec.ts measures that.
  */
 const renderTimeoutMs = 30_000;
 

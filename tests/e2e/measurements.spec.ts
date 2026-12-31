@@ -106,8 +106,8 @@ test("keystroke to overlay and to tile, and the worker's round trips", async ({ 
   await record(testInfo, "keystroke-latency", { steady, burst, typingFrames });
   expect(steady.keyToOverlayDrawn["count"]).toBeGreaterThanOrEqual(40);
   // The caret reaches its frame within 1 s, or, where the browser's own frames are too slow for that, within four of its longest frames
-  // while typing: a key can wait a frame to be handled, and its caret one frame to be drawn and another to be shown. (WebKit's single
-  // frames took up to 3 s on CI's macOS 26 Intel runner.)
+  // while typing: a key can wait a frame to be handled, and its caret one frame to be drawn and another to be shown. (In 69 runs on CI's
+  // macOS 26 Intel runner in December 2026 WebKit's longest frame took 7.5 s, and its longest while typing 3.8 s.)
   const longestFrame = (typingFrames["frameIntervalMs"] as Record<string, number>)["max"] ?? Number.NaN;
   expect(steady.keyToOverlayFrame["p95"]).toBeLessThan(Math.max(1000, 4 * longestFrame));
 });
@@ -117,8 +117,9 @@ test("frame times while scrolling through the document", async ({ page }, testIn
   await waitForDocument(page);
   const figures = await frames(page, async () => {
     // Scroll at 1,500 CSS pixels a second, one step per frame, to the end and back: about 3 seconds. Where the browser's frames are slow
-    // (WebKit's single frames took up to 3 s on CI's macOS 26 Intel runner), one pass records too few frames for the figures to mean
-    // much, so scroll again until more than 30 frames are recorded, at most 10 times.
+    // (in 69 runs on CI's macOS 26 Intel runner in December 2026 WebKit's longest frame took 7.5 s, and its longest while scrolling
+    // 4.6 s), one pass records too few frames for the figures to mean much, so scroll again until more than 30 frames are recorded, at
+    // most 10 times.
     await page.getByTestId("document-scroller").evaluate(
       (scroller) =>
         new Promise<void>((resolve) => {
