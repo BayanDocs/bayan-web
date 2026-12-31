@@ -95,7 +95,12 @@ afterEach(() => {
   for (const dir of folders.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-describe("check-engine-pin.sh", () => {
+// Each test starts about 25 programs one after the other (git, bash, date), so it takes as long as the machine needs to start them. On
+// CI's macOS 26 Intel runner that was 0.7 to 1.1 s in the median of 178 runs, but 6.5 s and 6.4 s in one test each of two runs
+// (2026-12-14 and 2026-12-25), beyond Vitest's default limit of 5 s, although every check had passed: these tests never wait for a
+// promise, so Vitest compares the time only after a test's last line. They get 30 s, more than four times the slowest of these runs,
+// as the largest case of conformance.test.ts does (WEB-PIN-TIMEOUT); what they check is unchanged.
+describe("check-engine-pin.sh", { timeout: 30_000 }, () => {
   it("accepts a commit of main merged more than 24 hours before it was pinned", () => {
     const { dir, merged } = core(100);
     const result = check(dir, merged, web(merged, at(48)));
