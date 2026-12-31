@@ -94,19 +94,29 @@ TMP_ROOT="$(mktemp -d)" # downloads go here; removed however the script ends (cl
 # Runs however the script ends. It first stops every command that the script started and that still runs: the browser downloads that
 # setup_browsers runs in the background and, when a signal ends the script, the command in the foreground too, which bash then also
 # lists as a running job. A download would otherwise fail on the removed folder after the script had stopped, with a second error
-# about a file that was fine. `wait` collects them; its errors are discarded, because bash 3.2 reports each stopped command there
-# ("Terminated").
+# about a file that was fine. Then it waits for each command that it stopped, with bash's own messages discarded, because bash reports
+# a stopped command ("Terminated") the next time it waits for one. It names their process IDs: a plain `wait` never waits for the
+# command in the foreground, nor for a download that has already ended, so bash would report either one after `rm`, for everyone to
+# see. A command that the script may not stop, such as apt-get under sudo, is not waited for. IFS is its own, because a signal that
+# arrives during an `IFS='|' read` would otherwise make one word of all the process IDs, and no download would be stopped.
 cleanup() {
-  local running
-  running="$(jobs -pr)"
-  if [ -n "$running" ]; then
+  local IFS=$' \t\n' pid stopped=""
+  for pid in $(jobs -pr); do
+    if kill "$pid" 2>/dev/null; then stopped="$stopped $pid"; fi
+  done
+  if [ -n "$stopped" ]; then
     # shellcheck disable=SC2086 # one process ID per word
-    kill $running 2>/dev/null || true
-    wait 2>/dev/null || true
+    wait $stopped 2>/dev/null || true
   fi
   rm -rf "$TMP_ROOT"
 }
 trap cleanup EXIT
+# Ctrl-C ends the script, and cleanup runs. Without this trap, bash forgets a Ctrl-C that the command in the foreground survives, such as
+# one that arrives when the command is about to end, and carries on with the next command. The trap removes itself and sends the script
+# the signal again, which then ends it, so that whatever started the script sees that Ctrl-C did. A command around a $(…) that Ctrl-C
+# interrupts still runs before the trap, with that part empty or cut short, so no command may take a path that it writes to or removes
+# from a $(…) of its own.
+trap 'trap - INT; kill -INT "$$"' INT
 
 log() { printf '[dev-setup] %s\n' "$*"; }
 die() {
@@ -292,7 +302,7 @@ setup_browsers() {
   # First the pin of every build to install, so that one without a pin stops the script before any download starts.
   while IFS='|' read -r location url; do
     [ -n "$location" ] || continue
-    name="$(basename "$location")"
+    name="${location##*/}"
     if [ -f "$location/INSTALLATION_COMPLETE" ]; then
       log "browser $name: already installed in $location"
       continue
@@ -305,11 +315,13 @@ setup_browsers() {
   done <<EOF
 $downloads
 EOF
-  # Then the downloads, all at once in the background; if the script stops before they end, cleanup stops them.
+  # Then the downloads, all at once in the background; if the script stops before they end, cleanup stops them. No $(…) may run from here
+  # to check_sha256 below: even with the script's trap, bash forgets a Ctrl-C that arrives as one ends, and bash 3.2 crashes at a Ctrl-C
+  # that arrives during one right after `wait`.
   while IFS='|' read -r location url sha; do
     [ -n "$location" ] || continue
     count=$((count + 1))
-    log "browser $(basename "$location"): downloading"
+    log "browser ${location##*/}: downloading"
     download_in_background "$url" "$TMP_ROOT/browser-$count.zip"
     pending="$pending$!|$count|$location|$url|$sha
 "
@@ -319,10 +331,10 @@ EOF
   # Each one is checked against its pin as soon as it has arrived, before it is unpacked.
   while IFS='|' read -r pid number location url sha; do
     [ -n "$pid" ] || continue
-    name="$(basename "$location")"
+    name="${location##*/}"
     wait "$pid" || die "could not download $url"
     check_sha256 "$url" "$sha" "$TMP_ROOT/browser-$number.zip"
-    mkdir -p "$(dirname "$location")"
+    mkdir -p "${location%/*}/" # with the last slash, this is right for a folder directly under / too
     rm -rf "$location" "$location.partial"
     unzip -q "$TMP_ROOT/browser-$number.zip" -d "$location.partial"
     mv "$location.partial" "$location"
