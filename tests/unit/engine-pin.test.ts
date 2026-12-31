@@ -110,7 +110,7 @@ afterEach(() => {
 // CI's macOS 26 Intel runner that was 0.7 to 1.1 s in the median of 178 runs, but 6.5 s and 6.4 s in one test each of two runs
 // (2026-12-14 and 2026-12-25), beyond Vitest's default limit of 5 s, although every check had passed: these tests never wait for a
 // promise, so Vitest compares the time only after a test's last line. They get 30 s, more than four times the slowest of these runs,
-// as the largest case of conformance.test.ts does (WEB-PIN-TIMEOUT); what they check is unchanged.
+// as the largest case of conformance.test.ts does (WEB-PIN-TIMEOUT). The limit decides how long a test may take, not what it checks.
 describe("check-engine-pin.sh", { timeout: 30_000 }, () => {
   it("accepts a commit of main merged more than 24 hours before it was pinned", () => {
     const { dir, merged } = core(100);
@@ -134,7 +134,18 @@ describe("check-engine-pin.sh", { timeout: 30_000 }, () => {
   });
 
   it("refuses a commit that reached main less than 24 hours ago", () => {
-    const { dir, merged } = core(10);
+    // Merged 20 hours ago, but written 25 hours ago: the author's time alone would pass.
+    const { dir, merged } = core(20);
+    const result = check(dir, merged, web(merged, "uncommitted"));
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain("less than 24 hours ago");
+  });
+
+  it("takes the later of the bayan-core commit's author and committer times as the time it reached main", () => {
+    const dir = repository();
+    commit(dir, "README.md", "bayan-core\n", at(400));
+    // Committed 100 hours ago, but written only 10 hours ago, as with a wrong clock: the committer's time alone would pass.
+    const merged = commit(dir, "engine.rs", "fn main() {}\n", { author: now - 10 * hour, committer: now - 100 * hour });
     const result = check(dir, merged, web(merged, "uncommitted"));
     expect(result.ok).toBe(false);
     expect(result.output).toContain("less than 24 hours ago");
@@ -159,6 +170,14 @@ describe("check-engine-pin.sh", { timeout: 30_000 }, () => {
     const { dir, merged } = core(100);
     // Written 5 hours after the merge, amended 98 hours later: the pin was still made too early.
     const result = check(dir, merged, web(merged, { author: now - 95 * hour, committer: now - 2 * hour }));
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain("pinned less than 24 hours after");
+  });
+
+  it("takes the earlier of the pin commit's two times also when that is the committer time", () => {
+    const { dir, merged } = core(100);
+    // Committed 5 hours after the merge, but written 98 hours after it, as with a wrong clock: the author's time alone would pass.
+    const result = check(dir, merged, web(merged, { author: now - 2 * hour, committer: now - 95 * hour }));
     expect(result.ok).toBe(false);
     expect(result.output).toContain("pinned less than 24 hours after");
   });
