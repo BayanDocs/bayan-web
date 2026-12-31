@@ -112,7 +112,9 @@ cleanup() {
 trap cleanup EXIT
 # Ctrl-C ends the script, and cleanup runs. Without this trap, bash forgets a Ctrl-C that the command in the foreground survives, such as
 # one that arrives when the command is about to end, and carries on with the next command. The trap removes itself and sends the script
-# the signal again, which then ends it, so that whatever started the script sees that Ctrl-C did.
+# the signal again, which then ends it, so that whatever started the script sees that Ctrl-C did. A command around a $(…) that Ctrl-C
+# interrupts still runs before the trap, with that part empty or cut short, so no command may take a path that it writes to or removes
+# from a $(…) of its own.
 trap 'trap - INT; kill -INT "$$"' INT
 
 log() { printf '[dev-setup] %s\n' "$*"; }
@@ -299,7 +301,7 @@ setup_browsers() {
   # First the pin of every build to install, so that one without a pin stops the script before any download starts.
   while IFS='|' read -r location url; do
     [ -n "$location" ] || continue
-    name="$(basename "$location")"
+    name="${location##*/}"
     if [ -f "$location/INSTALLATION_COMPLETE" ]; then
       log "browser $name: already installed in $location"
       continue
@@ -312,11 +314,13 @@ setup_browsers() {
   done <<EOF
 $downloads
 EOF
-  # Then the downloads, all at once in the background; if the script stops before they end, cleanup stops them.
+  # Then the downloads, all at once in the background; if the script stops before they end, cleanup stops them. No $(…) may run from here
+  # to check_sha256 below: even with the script's trap, bash forgets a Ctrl-C that arrives as one ends, and bash 3.2 crashes at a Ctrl-C
+  # that arrives during one right after `wait`.
   while IFS='|' read -r location url sha; do
     [ -n "$location" ] || continue
     count=$((count + 1))
-    log "browser $(basename "$location"): downloading"
+    log "browser ${location##*/}: downloading"
     download_in_background "$url" "$TMP_ROOT/browser-$count.zip"
     pending="$pending$!|$count|$location|$url|$sha
 "
@@ -326,12 +330,10 @@ EOF
   # Each one is checked against its pin as soon as it has arrived, before it is unpacked.
   while IFS='|' read -r pid number location url sha; do
     [ -n "$pid" ] || continue
-    # No other command comes between the start of the last download and this: even with its trap, bash forgets a Ctrl-C that arrives in
-    # the moment in which a command substitution ends.
+    name="${location##*/}"
     wait "$pid" || die "could not download $url"
-    name="$(basename "$location")"
     check_sha256 "$url" "$sha" "$TMP_ROOT/browser-$number.zip"
-    mkdir -p "$(dirname "$location")"
+    mkdir -p "${location%/*}/" # with the last slash, this is right for a folder directly under / too
     rm -rf "$location" "$location.partial"
     unzip -q "$TMP_ROOT/browser-$number.zip" -d "$location.partial"
     mv "$location.partial" "$location"

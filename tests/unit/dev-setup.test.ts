@@ -86,18 +86,44 @@ interface Run {
    * `killUntilGone`.
    */
   downloads: string[];
+  /** The commands that `logCommands` logged. */
+  commands: string[];
   /** The browser folders the script installed. */
   installed: string[];
   /** What is left in the folder where the script makes its temporary folder. */
   leftInTemp: string[];
 }
 
+// What the script's bash can run before the script, for tests of moments that otherwise come only now and then. TEST_LOG is the stand-in
+// curl's log.
+
+/**
+ * `kill` comes back only when the processes that it stopped are gone, and then logs "gone". It uses only what is built into bash, because
+ * after any other command bash 3.2 would already have reported the stopped process.
+ */
+const killUntilGone = `kill() {
+  builtin kill "$@" || return
+  local pid
+  for pid in "$@"; do while builtin kill -0 "$pid" 2>/dev/null; do :; done; done
+  echo gone >>"$TEST_LOG"
+}
+`;
+
+/** Logs every command before it runs, as "<n> <its first line>", where n is 0 in the script's own shell and more in a subshell. */
+const logCommands = `log_command() { printf '%s %s\\n' "$BASH_SUBSHELL" "\${1%%$'\\n'*}" >>"$TEST_LOG.commands"; }
+trap 'log_command "$BASH_COMMAND"' DEBUG
+set -o functrace
+`;
+
+/** `sha256sum` takes any file for the first browser's archive, so that the script goes on to install that browser. */
+const acceptAnyFile = `sha256sum() { echo "${pins.get(firstUrl)}  $1"; }
+`;
+
 /**
  * Runs the script with a plan that names `browsers` (each a URL), and a stand-in curl that does what `downloads` says. pnpm is installed
- * already, unless `downloads` names its URL. With `killUntilGone`, the script's `kill` comes back only when the processes that it
- * stopped are gone, and then logs "gone".
+ * already, unless `downloads` names its URL. The script's bash first runs `startUp`, if given.
  */
-function runScript(browsers: string[], downloads: Download[] = [], { killUntilGone = false } = {}): Run {
+function runScript(browsers: string[], downloads: Download[] = [], startUp?: string): Run {
   const dir = mkdtempSync(join(tmpdir(), "dev-setup-"));
   folders.push(dir);
   const bin = join(dir, "bin");
@@ -207,21 +233,8 @@ function runScript(browsers: string[], downloads: Download[] = [], { killUntilGo
     ].join("\n"),
   );
   for (const program of [join(pnpmDir, "pnpm"), join(bin, "curl")]) chmodSync(program, 0o755);
-  // The script's bash reads this file before the script when BASH_ENV names it. It uses only what is built into bash, because after any
-  // other command bash 3.2 would already have reported the stopped process.
-  const startUp = join(dir, "start-up.sh");
-  writeFileSync(
-    startUp,
-    [
-      "kill() {",
-      '  builtin kill "$@" || return',
-      "  local pid",
-      '  for pid in "$@"; do while builtin kill -0 "$pid" 2>/dev/null; do :; done; done',
-      `  echo gone >>${shellQuote(log)}`,
-      "}",
-      "",
-    ].join("\n"),
-  );
+  const startUpFile = join(dir, "start-up.sh");
+  if (startUp !== undefined) writeFileSync(startUpFile, startUp);
 
   const result = spawnSync("/bin/bash", [script], {
     // Only what the script needs: no GITHUB_PATH, so that it changes nothing for a CI job's later steps.
@@ -230,20 +243,19 @@ function runScript(browsers: string[], downloads: Download[] = [], { killUntilGo
       HOME: home,
       TMPDIR: temp,
       BAYANDOCS_TOOLS_DIR: tools,
-      ...(killUntilGone ? { BASH_ENV: startUp } : {}),
+      ...(startUp === undefined ? {} : { BASH_ENV: startUpFile, TEST_LOG: log }),
     },
     encoding: "utf8",
     timeout: 60_000,
   });
+  const lines = (text: string) => text.split("\n").filter((line) => line !== "");
+  const logged = (file: string) => (existsSync(file) ? lines(readFileSync(file, "utf8")) : []);
   return {
     status: result.status,
     signal: result.signal,
-    errors: result.stderr.split("\n").filter((line) => line !== ""),
-    downloads: existsSync(log)
-      ? readFileSync(log, "utf8")
-          .split("\n")
-          .filter((line) => line !== "")
-      : [],
+    errors: lines(result.stderr),
+    downloads: logged(log),
+    commands: logged(`${log}.commands`),
     installed: readdirSync(installs),
     leftInTemp: readdirSync(temp),
   };
@@ -306,7 +318,7 @@ describe("dev-setup.sh's browser downloads", () => {
         { url: firstUrl, does: "fail" },
         { url: secondUrl, does: "take its time" },
       ],
-      { killUntilGone: true },
+      killUntilGone,
     );
 
     expect(run.errors).toEqual([
@@ -355,6 +367,30 @@ describe("dev-setup.sh's browser downloads", () => {
     expect(run.errors).toEqual([]);
     expect(run.downloads).toEqual([`start ${pnpm.url}`, `finished ${pnpm.url}`]);
     expect(run.leftInTemp).toEqual([]);
+  });
+
+  // Three things went wrong when a Ctrl-C met a command substitution: bash forgets one that arrives as the substitution ends, even with
+  // the script's trap; bash 3.2 crashes at one that arrives during a substitution right after `wait`; and the command around an
+  // interrupted substitution still runs, as `mkdir` did, with an empty path. No test can hit those moments every time, so this one shows
+  // that they do not exist: from the start of the first download to the unpacking of its archive, the script uses a command substitution
+  // only to check the archive.
+  it("runs no command substitution while it downloads and installs a browser, except to check it", slow, () => {
+    const { commands } = runScript(
+      [firstUrl, secondUrl],
+      [
+        { url: firstUrl, does: "send wrong bytes" },
+        { url: secondUrl, does: "take its time" },
+      ],
+      acceptAnyFile + logCommands,
+    );
+    const first = (text: string) => commands.findIndex((command) => command.includes(text));
+    const withoutCheck = [
+      ...commands.slice(first(": downloading"), first("0 check_sha256 ")),
+      ...commands.slice(first('0 [ "$actual" '), first("0 unzip ")),
+    ];
+
+    expect(withoutCheck.filter((command) => /^0 (curl|wait|mkdir) /.test(command))).toHaveLength(4);
+    expect(withoutCheck.filter((command) => !command.startsWith("0 "))).toEqual([]);
   });
 
   it("refuses a download that does not match its pin, and stops the other downloads", slow, () => {
