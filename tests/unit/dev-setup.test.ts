@@ -109,6 +109,13 @@ const killUntilGone = `kill() {
 }
 `;
 
+/** `read` first sends the script SIGTERM if two downloads run, so that the signal arrives while the script reads a list. */
+const stopWhileReading = `read() {
+  case "$(jobs -pr)" in *$'\\n'*) kill -TERM "$$" ;; esac
+  builtin read "$@"
+}
+`;
+
 /** Logs every command before it runs, as "<n> <its first line>", where n is 0 in the script's own shell and more in a subshell. */
 const logCommands = `log_command() { printf '%s %s\\n' "$BASH_SUBSHELL" "\${1%%$'\\n'*}" >>"$TEST_LOG.commands"; }
 trap 'log_command "$BASH_COMMAND"' DEBUG
@@ -336,6 +343,25 @@ describe("dev-setup.sh's browser downloads", () => {
     expect(run.signal).toBe("SIGTERM");
     expect(run.errors).toEqual([]);
     expect(run.downloads).toEqual([`start ${pnpm.url}`]);
+    expect(run.leftInTemp).toEqual([]);
+  });
+
+  // The script reads its lists with `IFS='|' read`, and cleanup sees that IFS too when the signal arrives during it. It once took the
+  // process IDs of both downloads for a single word then, and stopped neither.
+  it("stops the downloads also when a signal ends it while it reads its list of them", slow, () => {
+    const run = runScript(
+      [firstUrl, secondUrl],
+      [
+        { url: firstUrl, does: "take its time" },
+        { url: secondUrl, does: "take its time" },
+      ],
+      stopWhileReading,
+    );
+
+    expect(run.signal).toBe("SIGTERM");
+    expect(run.errors).toEqual([]);
+    expect(run.downloads.filter((line) => !line.startsWith("start "))).toEqual([]);
+    expect(run.installed).toEqual([]);
     expect(run.leftInTemp).toEqual([]);
   });
 

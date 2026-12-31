@@ -97,9 +97,10 @@ TMP_ROOT="$(mktemp -d)" # downloads go here; removed however the script ends (cl
 # about a file that was fine. Then it waits for each command that it stopped, with bash's own messages discarded, because bash reports
 # a stopped command ("Terminated") the next time it waits for one. It names their process IDs: a plain `wait` never waits for the
 # command in the foreground, nor for a download that has already ended, so bash would report either one after `rm`, for everyone to
-# see. A command that the script may not stop, such as apt-get under sudo, is not waited for.
+# see. A command that the script may not stop, such as apt-get under sudo, is not waited for. IFS is its own, because a signal that
+# arrives during an `IFS='|' read` would otherwise make one word of all the process IDs, and no download would be stopped.
 cleanup() {
-  local pid stopped=""
+  local IFS=$' \t\n' pid stopped=""
   for pid in $(jobs -pr); do
     if kill "$pid" 2>/dev/null; then stopped="$stopped $pid"; fi
   done
