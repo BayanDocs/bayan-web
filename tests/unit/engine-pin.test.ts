@@ -13,6 +13,13 @@ const hour = 3600;
 const now = Math.floor(Date.now() / 1000);
 const folders: string[] = [];
 
+/**
+ * How long one program that a test starts may run. Vitest can't interrupt a test that waits in execFileSync or spawnSync, so without this
+ * limit a Git or a script that never ends would hold CI's job until the job's own limit of 45 minutes. 20 s is three times the slowest
+ * whole test so far (see the comment at the tests) and less than the 30 s that a test may take.
+ */
+const programTimeoutMs = 20_000;
+
 /** Git without the machine's own configuration, so that no setting of the developer's changes what the tests build. */
 const gitEnv = {
   PATH: process.env["PATH"] ?? "",
@@ -37,7 +44,7 @@ function git(dir: string, args: string[], times?: Times): string {
   const env = times
     ? { ...gitEnv, GIT_AUTHOR_DATE: `${times.author} +0000`, GIT_COMMITTER_DATE: `${times.committer} +0000` }
     : gitEnv;
-  return execFileSync("git", ["-C", dir, ...args], { env, encoding: "utf8" }).trim();
+  return execFileSync("git", ["-C", dir, ...args], { env, encoding: "utf8", timeout: programTimeoutMs }).trim();
 }
 
 function repository(): string {
@@ -87,7 +94,11 @@ function check(coreDir: string, pinned: string, webDir: string): { ok: boolean; 
   const result = spawnSync("bash", [script, coreDir, "refs/heads/main", pinned, webDir], {
     env: gitEnv,
     encoding: "utf8",
+    timeout: programTimeoutMs,
   });
+  // A script that had to be stopped gave no verdict, even if it printed a refusal before it hung, so it must fail the test here: its
+  // status is null, which would read as a refusal below. (execFileSync throws this error by itself.)
+  if (result.error) throw result.error;
   return { ok: result.status === 0, output: `${result.stdout}${result.stderr}` };
 }
 
@@ -113,7 +124,10 @@ describe("check-engine-pin.sh", { timeout: 30_000 }, () => {
     const full = web(merged, at(48));
     const shallow = mkdtempSync(join(tmpdir(), "engine-pin-shallow-"));
     folders.push(shallow);
-    execFileSync("git", ["clone", "--quiet", "--depth", "1", `file://${full}`, shallow], { env: gitEnv });
+    execFileSync("git", ["clone", "--quiet", "--depth", "1", `file://${full}`, shallow], {
+      env: gitEnv,
+      timeout: programTimeoutMs,
+    });
     const result = check(dir, merged, shallow);
     expect(result.ok).toBe(false);
     expect(result.output).toContain("shallow");
