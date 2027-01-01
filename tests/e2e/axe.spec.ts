@@ -25,8 +25,9 @@ import { breakEngineRestarts, enablePanics, panic, rewriteHello, traffic } from 
 // node whose children the mirror loaded in parts; the engine restarted after a failure, with the offer to reopen the document, and the
 // document reopened; stopped at the fourth failure; the offer to open the document after a failure before it was ever open, and the
 // document opened; stopped because the engine's worker failed; the update prompt with its button to reload the page, after the engine
-// refused the app's protocol version (§14.1 item 3); the engine's files refused by their integrity check; and, in Chromium, typing through
-// the hidden text area, the input bridge of Firefox and WebKit.
+// refused the app's protocol version (§14.1 item 3); the engine's files refused by their integrity check; a small window, where the
+// interface takes more rows and its toolbar scrolls; and, in Chromium, typing through the hidden text area, the input bridge of Firefox and
+// WebKit.
 //
 // The other states that the end-to-end tests reach are not checked on their own. These look the same to axe as one of the states above:
 // blocked site storage; a device-pixel ratio of 2; a scrolled document, and the zoom levels between the limits, where only the zoom level's
@@ -35,7 +36,8 @@ import { breakEngineRestarts, enablePanics, panic, rewriteHello, traffic } from 
 // the same text box; larger trees and updates, with more elements of the same kinds; a restart whose message says that the document is
 // still closed; the stop after a message that broke the protocol, or after any other refusal of hello, which shows the same message as the
 // stop after the worker failed (WEB-004); the engine's module refused by its hash in the worker (wasm_integrity, engine.spec.ts), whose
-// message differs from the integrity check's only in its words; and the engine's other two files refused by their integrity check. Focus on a control changes only where the focus is
+// message differs from the integrity check's only in its words; the engine's other two files refused by their integrity check; and the
+// other sizes of a small window, whose rows break elsewhere (reflow.spec.ts). Focus on a control changes only where the focus is
 // and its focus ring, which axe's rules do not judge. "Reopening the document…" and "Opening the document…" last only until the engine has
 // opened the document, too briefly for axe to run, and show nothing that the states before and after them do not. The pages of
 // security.spec.ts whose script the browser refuses are not the app: it never runs there, and #root stays empty. The licence notices that
@@ -345,6 +347,23 @@ for (const theme of ["light", "dark"] as const) {
         (problem) => problem.startsWith("CSP violation") || !problem.includes("/bayan_wasm.js"),
       );
       expect(unexpected).toEqual([]);
+    });
+
+    test("a window of 320 x 160 pixels, where the interface takes more rows and its toolbar scrolls", async ({
+      page,
+    }) => {
+      const problems = await collectProblems(page);
+      // What a window of 1,280 x 640 pixels has at 400% zoom (reflow.spec.ts). The buttons are 23 pixels high and stand in rows, one close
+      // below the other, which axe's rule on the size of targets judges, and its rule on scrolling regions judges the toolbar.
+      await page.setViewportSize({ width: 320, height: 160 });
+      await page.goto("/");
+      await waitForDocument(page);
+      const hidden = await page
+        .getByRole("toolbar", { name: "Document tools" })
+        .evaluate((toolbar) => toolbar.scrollHeight - toolbar.clientHeight);
+      expect(hidden, "pixels by which the toolbar scrolls; axe leaves out 13 or fewer").toBeGreaterThan(13);
+      await expectNoViolations(page, "a small window, with the document open", { mirror: true });
+      expect(await problems()).toEqual([]);
     });
 
     test("typing through the hidden text area, the input bridge of Firefox and WebKit, in Chromium", async ({
