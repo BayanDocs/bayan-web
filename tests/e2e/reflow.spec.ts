@@ -90,6 +90,19 @@ function visibleDocumentHeight(page: Page): Promise<number> {
   });
 }
 
+/** Waits until the area has stood still for ten frames, because browsers scroll for a key press over several frames. */
+function stopsScrolling(area: Locator): Promise<void> {
+  return area.evaluate(async (element) => {
+    let position = element.scrollTop;
+    for (let still = 0; still < 10; still++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (element.scrollTop === position) continue;
+      position = element.scrollTop;
+      still = 0;
+    }
+  });
+}
+
 /** Whether the toolbar shows the focused control's ring whole above and below the control. */
 function focusRing(control: Locator): Promise<string> {
   return control.evaluate((element) => {
@@ -224,6 +237,7 @@ test("in a window too low for everything, scrolling and the Tab key reach what d
   await openWithLongestMessage(page);
   await resize(page, 320, 200);
   expect(await visibleDocumentHeight(page)).toBeGreaterThanOrEqual(32);
+  const toolbar = page.getByRole("toolbar", { name: "Document tools" });
   const hiddenOfMessage = () =>
     page.locator(".document-status").evaluate((message) => {
       const toolbar = message.closest('[role="toolbar"]')?.getBoundingClientRect();
@@ -231,12 +245,14 @@ test("in a window too low for everything, scrolling and the Tab key reach what d
     });
   expect(await hiddenOfMessage(), "pixels of the message below the toolbar's lower edge").toBeGreaterThan(0);
   // The arrow keys scroll what holds the focused control, in each browser by another amount. They stay down for a moment, as under a
-  // finger: on macOS, WebKit starts to scroll with the next frame, and not at all when the key is up again by then.
+  // finger: on macOS, WebKit starts to scroll with the next frame, and not at all when the key is up again by then. Every scroll has to end
+  // before the next step: when the focus moves during it, Chromium scrolls the new control into sight and then still adds the rest.
   await page.getByRole("button", { name: "Zoom in" }).focus();
   await expect
     .poll(
       async () => {
         await page.keyboard.press("ArrowDown", { delay: 100 });
+        await stopsScrolling(toolbar);
         return hiddenOfMessage();
       },
       { timeout: 30_000 },
@@ -245,7 +261,6 @@ test("in a window too low for everything, scrolling and the Tab key reach what d
 
   // The Tab key brings a control into sight together with its focus ring, forwards and back. The toolbar shows 40 pixels of its rows here,
   // whatever the font: one row of controls, and too little of the next for Firefox, which leaves a control where it is once most of it shows.
-  const toolbar = page.getByRole("toolbar", { name: "Document tools" });
   await resize(page, 320, 240 - (await toolbar.evaluate((element) => element.clientHeight)));
   await toolbar.getByRole("button", { name: "Cut" }).focus();
   // WebKit, like Safari, gives buttons focus with Option+Tab only (tabTo in smoke.spec.ts).
