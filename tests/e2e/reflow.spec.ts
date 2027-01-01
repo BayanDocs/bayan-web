@@ -132,12 +132,18 @@ function layoutFaults(page: Page): Promise<string[]> {
     const controls = seen.filter((element) =>
       element.matches("a[href], button, label, input, select, textarea, [tabindex]"),
     );
-    const boxes = controls.map((control) => control.getBoundingClientRect());
-    boxes.forEach((box, index) => {
-      const before = boxes[index - 1];
-      if (before === undefined) return;
+    controls.forEach((control, index) => {
+      const previous = controls[index - 1];
+      if (previous === undefined) return;
+      const box = control.getBoundingClientRect();
+      const before = previous.getBoundingClientRect();
+      // What an area scrolls out of sight still has its box, which then lies over whatever stands below the area.
+      let bottom = before.bottom;
+      for (let at = previous.parentElement; at !== null && !at.contains(control); at = at.parentElement) {
+        if (getComputedStyle(at).overflowY !== "visible") bottom = Math.min(bottom, at.getBoundingClientRect().bottom);
+      }
       const further = box.left >= before.right - 1 && box.bottom > before.top + 1;
-      if (!further && box.top < before.bottom - 1) report(controls[index], "does not follow the control before it");
+      if (!further && box.top < bottom - 1) report(control, "does not follow the control before it");
     });
     for (const control of controls) {
       control.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -168,6 +174,9 @@ for (const { looks, open, documentHeight } of states) {
     await open(page);
     expect.soft(await visibleDocumentHeight(page)).toBeGreaterThanOrEqual(documentHeight);
     const faults = [await layoutFaults(page)];
+    // Lower still, the toolbar scrolls where the document keeps its least height, and its last controls start out of sight.
+    await resize(page, 320, 200);
+    faults.push(await layoutFaults(page));
     // What a screen reader gets, with the name and the state of every control, is the same at every width.
     const accessible = await page.locator("body").ariaSnapshot();
     for (const width of widths) {
@@ -193,11 +202,18 @@ test("in a window too low for everything, scrolling down reaches what does not f
       return Math.round(message.getBoundingClientRect().bottom - (toolbar?.bottom ?? 0));
     });
   expect(await hiddenOfMessage(), "pixels of the message below the toolbar's lower edge").toBeGreaterThan(0);
-  // The arrow keys scroll what holds the focused control.
+  // The arrow keys scroll what holds the focused control, in each browser by another amount. They stay down for a moment, as under a
+  // finger: on macOS, WebKit starts to scroll with the next frame, and not at all when the key is up again by then.
   await page.getByRole("button", { name: "Zoom in" }).focus();
-  for (let press = 0; press < 3; press++) await page.keyboard.press("ArrowDown");
-  await expect.poll(hiddenOfMessage, { timeout: 30_000 }).toBeLessThanOrEqual(0);
-  expect(await layoutFaults(page)).toEqual([]);
+  await expect
+    .poll(
+      async () => {
+        await page.keyboard.press("ArrowDown", { delay: 100 });
+        return hiddenOfMessage();
+      },
+      { timeout: 30_000 },
+    )
+    .toBeLessThanOrEqual(0);
 
   // Not even the title bar and the ribbon fit now: the page itself scrolls down, and the toolbar still shows a row of its controls whole.
   await resize(page, 320, 60);
@@ -264,7 +280,7 @@ test.describe("with a touch screen", () => {
   });
 });
 
-test("control: an element too wide for the window, and one that scrolls sideways by itself, are faults", async ({
+test("control: an element too wide for the window, one that scrolls sideways by itself, and a wrong order are faults", async ({
   page,
 }) => {
   await openWhileStarting(page);
@@ -286,4 +302,9 @@ test("control: an element too wide for the window, and one that scrolls sideways
   expect(await layoutFaults(page)).toEqual([
     expect.stringMatching(/"Scrolls sideways .* is 200 wide, its content \d+$/),
   ]);
+  await add("Fits", {});
+  await page.getByRole("button", { name: "Zoom out" }).evaluate((button: HTMLElement) => {
+    button.style.order = "1";
+  });
+  expect(await layoutFaults(page)).toEqual([expect.stringMatching(/"Zoom in" does not follow the control before it$/)]);
 });
