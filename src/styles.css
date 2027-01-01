@@ -334,8 +334,8 @@ body {
 /*
  * Small windows (WCAG 2.2, 1.4.10 Reflow): nothing around the document is wider than the window, down to the 320 pixels that a window of
  * 1,280 pixels has at 400% zoom (tests/e2e/reflow.spec.ts). Where the toolbar's row does not fit, what comes last goes onto further rows.
- * Its widest row, with the offer to reopen the document, took 550 to 613 pixels in the fonts measured, so from 640 pixels up the interface
- * looks as it always has. The limits are in pixels because the interface's text is: it does not follow the browser's font size.
+ * Its widest row, with the offer to reopen the document, took 550 to 613 pixels in the fonts measured. None of these rules applies from
+ * 640 pixels up. The limits are in pixels because the interface's text is: it does not follow the browser's font size.
  */
 @media (width < 640px) {
   .document-toolbar {
@@ -344,14 +344,17 @@ body {
   }
 }
 
-@media (width < 480px) {
+/*
+ * Up to 480 pixels, a window is low as well: this is what a maximized one on a screen of 1,920 x 1,080 pixels has at 400% zoom, with only
+ * about 237 pixels of height. So the title bar and the ribbon take less of the height here, and the document keeps a part of it.
+ */
+@media (width <= 480px) {
   .title-bar {
     gap: 12px;
     padding: 4px 8px;
   }
 
   .title-bar__actions {
-    flex: 1;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px 12px;
@@ -368,9 +371,11 @@ body {
     grid-template-rows: minmax(32px, max-content) minmax(32px, 1fr);
   }
 
+  /* The padding for scrolling is the room that a button's focus ring needs when the Tab key brings the button into sight. */
   .document-toolbar {
     padding: 4px 8px;
     overflow-y: auto;
+    scroll-padding-block: 4px;
   }
 
   /* On a row of its own, which keeps the zoom controls together on the next one. */

@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { collectProblems } from "./collect-problems.ts";
 import { waitForDocument } from "./document.ts";
 import { enablePanics, panic, rewriteHello } from "./engine-failures.ts";
@@ -6,14 +6,20 @@ import { bridge, engineText } from "./input-recording.ts";
 
 // The interface in small windows (WEB-REFLOW; WCAG 2.2, success criterion 1.4.10 Reflow, level AA, which axe does not check). A window of
 // 1,280 x 1,024 pixels has only 320 x 256 CSS pixels at 400% zoom. From that width up, nothing around the document may be wider than the
-// window, so that nobody has to scroll sideways to read or reach a part of the interface; every control can be seen, used and heard; and
-// the interface leaves the document a part of the window's height. Only the "Pages" region may scroll sideways, because pages need both
-// dimensions, which 1.4.10 allows.
+// window, so that nobody has to scroll sideways to read or reach a part of the interface, and every control can be seen, used and heard. Up
+// to a width of 480 pixels, the interface also leaves the document a part of the window's height. Only the "Pages" region may scroll
+// sideways, because pages need both dimensions, which 1.4.10 allows.
 //
 // The system's own font (system-ui) decides how wide the interface's texts are, so the same windows are another test on each of CI's systems.
 
-/** From 320 pixels in steps up to 640, from where on the toolbar's row never breaks (src/styles.css), and a wide window. */
-const widths = [...Array.from({ length: 16 }, (_, step) => 320 + 20 * step), 639, 640, 1280];
+/** From 320 pixels in steps up to 640, with the first width beyond each limit of src/styles.css (481 and 640), and a wide window. */
+const widths = [...Array.from({ length: 16 }, (_, step) => 320 + 20 * step), 481, 639, 640, 1280];
+
+/** What a window of 1,280 x 1,024 pixels has at 400% zoom, and a maximized one on a screen of 1,920 x 1,080. */
+const enlarged = [
+  { width: 320, height: 256 },
+  { width: 480, height: 237 },
+];
 
 async function openWhileStarting(page: Page): Promise<void> {
   // The engine's WebAssembly module never arrives.
@@ -55,7 +61,7 @@ async function openWithUpdatePrompt(page: Page): Promise<void> {
   await expect(page.getByRole("button", { name: "Reload the page" })).toBeVisible({ timeout: 30_000 });
 }
 
-/** The states with the shortest and the longest texts, and the least height that the document keeps in a window of 320 x 256. */
+/** The states with the shortest and the longest texts, and the least height that the document keeps in the two enlarged windows. */
 const states = [
   { looks: "while the engine starts", open: openWhileStarting, documentHeight: 64 },
   { looks: "with the document open", open: openDocument, documentHeight: 64 },
@@ -81,6 +87,20 @@ function visibleDocumentHeight(page: Page): Promise<number> {
   return page.getByTestId("document-scroller").evaluate((pages) => {
     const { top, bottom } = pages.getBoundingClientRect();
     return Math.min(bottom, window.innerHeight) - Math.max(top, 0);
+  });
+}
+
+/** Whether the toolbar shows the focused control's ring whole above and below the control. */
+function focusRing(control: Locator): Promise<string> {
+  return control.evaluate((element) => {
+    const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(element);
+    const toolbar = element.closest('[role="toolbar"]');
+    if (outlineStyle === "none" || toolbar === null) return "missing";
+    const ring = Number.parseFloat(outlineWidth) + Number.parseFloat(outlineOffset);
+    const { top, bottom } = element.getBoundingClientRect();
+    const above = toolbar.getBoundingClientRect().top + toolbar.clientTop;
+    const hidden = Math.max(above - (top - ring), bottom + ring - (above + toolbar.clientHeight));
+    return hidden > 1 ? `cut off by ${Math.round(hidden)} pixels` : "whole";
   });
 }
 
@@ -119,6 +139,8 @@ function layoutFaults(page: Page): Promise<string[]> {
       if (left < -1 || right > width + 1) {
         report(element, `reaches from ${Math.round(left)} to ${Math.round(right)}`);
       }
+      // An inline element has no size of its own to outgrow: its clientWidth is 0, and Firefox gives it its text's width as scrollWidth.
+      if (getComputedStyle(element).display === "inline") continue;
       const { clientWidth, clientHeight, scrollWidth, scrollHeight } = element;
       if (scrollWidth > clientWidth + 1 && element !== pages) {
         report(element, `is ${clientWidth} wide, its content ${scrollWidth}`);
@@ -172,8 +194,13 @@ for (const { looks, open, documentHeight } of states) {
   }) => {
     const problems = await collectProblems(page);
     await open(page);
-    expect.soft(await visibleDocumentHeight(page)).toBeGreaterThanOrEqual(documentHeight);
-    const faults = [await layoutFaults(page)];
+    const faults: string[][] = [];
+    for (const { width, height } of enlarged) {
+      await resize(page, width, height);
+      const kept = await visibleDocumentHeight(page);
+      expect.soft(kept, `the document's height at ${width} x ${height}`).toBeGreaterThanOrEqual(documentHeight);
+      faults.push(await layoutFaults(page));
+    }
     // Lower still, the toolbar scrolls where the document keeps its least height, and its last controls start out of sight.
     await resize(page, 320, 200);
     faults.push(await layoutFaults(page));
@@ -189,8 +216,9 @@ for (const { looks, open, documentHeight } of states) {
   });
 }
 
-test("in a window too low for everything, scrolling down reaches what does not fit, and the document keeps its part", async ({
+test("in a window too low for everything, scrolling and the Tab key reach what does not fit, and the document keeps its part", async ({
   page,
+  browserName,
 }) => {
   const problems = await collectProblems(page);
   await openWithLongestMessage(page);
@@ -214,6 +242,25 @@ test("in a window too low for everything, scrolling down reaches what does not f
       { timeout: 30_000 },
     )
     .toBeLessThanOrEqual(0);
+
+  // The Tab key brings a control into sight together with its focus ring, forwards and back. The toolbar shows 40 pixels of its rows here,
+  // whatever the font: one row of controls, and too little of the next for Firefox, which leaves a control where it is once most of it shows.
+  const toolbar = page.getByRole("toolbar", { name: "Document tools" });
+  await resize(page, 320, 240 - (await toolbar.evaluate((element) => element.clientHeight)));
+  await toolbar.getByRole("button", { name: "Cut" }).focus();
+  // WebKit, like Safari, gives buttons focus with Option+Tab only (tabTo in smoke.spec.ts).
+  const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
+  for (const [key, names] of [
+    [tab, ["Copy", "Paste", "Zoom out", "Zoom in"]],
+    [`Shift+${tab}`, ["Zoom out", "Paste", "Copy", "Cut"]],
+  ] as const) {
+    for (const name of names) {
+      await page.keyboard.press(key);
+      const control = toolbar.getByRole("button", { name });
+      await expect(control).toBeFocused();
+      await expect.poll(() => focusRing(control), { message: `${name}, with ${key}`, timeout: 30_000 }).toBe("whole");
+    }
+  }
 
   // Not even the title bar and the ribbon fit now: the page itself scrolls down, and the toolbar still shows a row of its controls whole.
   await resize(page, 320, 60);
@@ -302,7 +349,7 @@ test("control: an element too wide for the window, one that scrolls sideways by 
   expect(await layoutFaults(page)).toEqual([
     expect.stringMatching(/"Scrolls sideways .* is 200 wide, its content \d+$/),
   ]);
-  await add("Fits", {});
+  await add("Fits", { display: "inline" });
   await page.getByRole("button", { name: "Zoom out" }).evaluate((button: HTMLElement) => {
     button.style.order = "1";
   });
